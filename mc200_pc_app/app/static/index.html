@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mercusys MC200 — Lokalny Panel & Tester API</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); }
+    h1, h2 { margin-top: 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    label { display: block; font-size: 13px; color: var(--muted); margin-top: 8px; }
+    input, textarea, select { width: 100%; padding: 8px; margin-top: 4px; border-radius: 6px; border: 1px solid var(--border); background: #0b1220; color: var(--text); font-family: monospace; }
+    textarea { min-height: 160px; font-size: 12px; }
+    button { margin-top: 10px; padding: 8px 14px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; background: var(--accent); color: #082f49; }
+    button.secondary { background: #334155; color: var(--text); }
+    button.danger { background: var(--err); color: #fff; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge.ok { background: #14532d; color: #86efac; }
+    .badge.warn { background: #78350f; color: #fde68a; }
+    .badge.err { background: #7f1d1d; color: #fca5a5; }
+    pre { background: #0b1220; padding: 10px; border-radius: 6px; overflow: auto; max-height: 280px; font-size: 12px; border: 1px solid var(--border); }
+    .chk { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+    .chk input { width: auto; margin: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 6px; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>Mercusys MC200 (EU V1) — Lokalny Panel Konfiguracyjny</h1>
+  <div id="statusBar" class="row" style="margin-bottom: 16px;">
+    <span id="connBadge" class="badge warn">Rozłączono</span>
+    <span id="guardBadge" class="badge ok">Guard: max_time=10</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. Połączenie i ochrona sesji (stok)</h2>
+      <label>Host / IP kamery</label>
+      <input id="host" value="192.168.191.1" />
+      <div class="row">
+        <div style="flex:1"><label>Port HTTPS</label><input id="port" type="number" value="443" /></div>
+        <div style="flex:2"><label>Użytkownik</label><input id="username" value="admin" /></div>
+      </div>
+      <label>Hasło (nie jest zapisywane w kodzie)</label>
+      <input id="password" type="password" placeholder="Wpisz hasło kamery..." />
+      <div class="chk"><input type="checkbox" id="saveProfile" /><span>Zapisz profil (bez hasła) w profiles.json</span></div>
+      <div class="row">
+        <button onclick="connectCam()">Połącz (1x handshake)</button>
+        <button class="secondary" onclick="refreshCam()">Odśwież status (stok)</button>
+        <button class="secondary" onclick="disconnectCam()">Rozłącz</button>
+        <button class="danger" onclick="unlockGuard()">Odblokuj Guard</button>
+      </div>
+      <pre id="deviceOut">Brak danych urządzenia.</pre>
+    </div>
+
+    <div class="card">
+      <h2>2. Wi-Fi (scan &amp; join)</h2>
+      <div class="row">
+        <button onclick="scanWifi()">Skanuj sieci 2.4 GHz (READ)</button>
+      </div>
+      <table id="wifiTable">
+        <thead><tr><th>SSID</th><th>RSSI</th><th>Auth/Enc</th><th>Akcja</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <label>Wybrane SSID</label>
+      <input id="wifiSsid" placeholder="Nazwa sieci Wi-Fi" />
+      <label>Hasło Wi-Fi</label>
+      <input id="wifiPass" type="password" placeholder="Hasło do sieci Wi-Fi" />
+      <div class="row">
+        <div style="flex:1"><label>auth</label><input id="wifiAuth" type="number" value="4" /></div>
+        <div style="flex:1"><label>encryption</label><input id="wifiEnc" type="number" value="3" /></div>
+      </div>
+      <div class="chk"><input type="checkbox" id="confirmWifiWrite" /><span>Potwierdzam wysłanie polecenia zapisu <code>connectAp</code></span></div>
+      <button class="danger" onclick="joinWifi()">Połącz kamerę z Wi-Fi (WRITE)</button>
+    </div>
+
+    <div class="card">
+      <h2>3. Tester surowych zapytań multipleRequest</h2>
+      <label>Szablon (READ-ONLY)</label>
+      <select id="presetSelect" onchange="loadPreset()">
+        <option value="device">getDeviceInfo + getConnectionType</option>
+        <option value="components">getAppComponentList</option>
+        <option value="sdcard">getSdCardStatus + getRecordPlan</option>
+        <option value="video">getOsdConfig + getVideoRotation + getDayNightMode</option>
+        <option value="account">getAccountList</option>
+      </select>
+      <label>Payload JSON</label>
+      <textarea id="rawPayload"></textarea>
+      <div class="chk"><input type="checkbox" id="confirmRawWrite" /><span>Potwierdzam operację zapisu (WRITE) — wymagane dla setterów</span></div>
+      <button onclick="sendRaw()">Wyślij zapytanie</button>
+      <pre id="rawOut">Brak odpowiedzi.</pre>
+    </div>
+
+    <div class="card">
+      <h2>4. Przełączniki, Pan/Tilt i Podgląd Wideo</h2>
+      <div class="chk"><input type="checkbox" id="confirmFeatureWrite" /><span>Potwierdzam operacje zapisu (przełączniki / PTZ)</span></div>
+      <div id="switchesBox" class="row" style="margin-top:8px;">Najpierw połącz kamerę.</div>
+      <label style="margin-top:12px;">Sterowanie Pan/Tilt</label>
+      <div class="row">
+        <button class="secondary" onclick="sendPtz('pan_left')">◀ Lewo</button>
+        <button class="secondary" onclick="sendPtz('tilt_up')">▲ Góra</button>
+        <button class="secondary" onclick="sendPtz('tilt_down')">▼ Dół</button>
+        <button class="secondary" onclick="sendPtz('pan_right')">▶ Prawo</button>
+      </div>
+      <label style="margin-top:14px;">Podgląd na żywo (RTSP → MJPEG, wymaga <code>ffmpeg</code>)</label>
+      <div class="row">
+        <input id="rtspUser" placeholder="Login RTSP (min. 6 znaków)" style="flex:1" />
+        <input id="rtspPass" type="password" placeholder="Hasło RTSP (min. 6 znaków)" style="flex:1" />
+        <button class="danger" onclick="saveRtspAccount()">Ustaw konto RTSP (WRITE)</button>
+      </div>
+      <div class="row">
+        <select id="rtspStream" style="width:auto; flex:1;">
+          <option value="stream2">stream2 (płynniejszy podgląd)</option>
+          <option value="stream1">stream1 (1080p)</option>
+        </select>
+        <button onclick="startVideo()">Start</button>
+        <button class="secondary" onclick="stopVideo()">Stop</button>
+      </div>
+      <div id="videoErr" style="color:var(--err); font-size:12px; margin-top:6px;"></div>
+      <img id="videoFeed" alt="Podgląd wideo" style="display:none; width:100%; margin-top:10px; border-radius:8px; border:1px solid var(--border);" />
+    </div>
+
+    <div class="card">
+      <h2>5. Zamaskowane logi JSON (bez haseł i stok)</h2>
+      <button class="secondary" onclick="loadLogs()">Odśwież logi</button>
+      <pre id="logsOut"></pre>
+    </div>
+  </div>
+
+<script>
+const PRESETS = {
+  device: { method: "multipleRequest", params: { requests: [{ method: "getDeviceInfo", params: { device_info: { name: ["basic_info", "info"] } } }, { method: "getConnectionType", params: { network: { get_connection_type: {} } } }] } },
+  components: { method: "getAppComponentList", params: {} },
+  sdcard: { method: "multipleRequest", params: { requests: [{ method: "getSdCardStatus", params: { harddisk_manage: { table: ["harddisk"] } } }, { method: "getRecordPlan", params: { record_plan: { name: ["chn1_channel"] } } }] } },
+  video: { method: "multipleRequest", params: { requests: [{ method: "getOsdConfig", params: { OSD: { name: ["date", "week", "font"] } } }, { method: "getVideoRotation", params: { image: { name: ["switch"] } } }, { method: "getDayNightMode", params: { image: { name: ["common"] } } }] } },
+  account: { method: "getAccountList", params: { account: { name: ["user_info"] } } }
+};
+
+function loadPreset() {
+  const key = document.getElementById("presetSelect").value;
+  document.getElementById("rawPayload").value = JSON.stringify(PRESETS[key], null, 2);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+  return data;
+}
+
+function renderSession(session) {
+  const cb = document.getElementById("connBadge");
+  cb.textContent = session.connected ? `Połączono (${session.host})` : "Rozłączono";
+  cb.className = "badge " + (session.connected ? "ok" : "warn");
+  const g = session.guard || {};
+  const gb = document.getElementById("guardBadge");
+  if (g.auth_locked) {
+    gb.textContent = "ZABLOKOWANO (błąd auth)";
+    gb.className = "badge err";
+  } else {
+    gb.textContent = `Guard: remaining=${g.remaining_time ?? "?"} / max=${g.max_time}`;
+    gb.className = "badge ok";
+  }
+}
+
+async function refreshStatus() {
+  const data = await api("/api/status");
+  renderSession(data.session);
+}
+
+async function connectCam() {
+  try {
+    const data = await api("/api/connect", {
+      method: "POST",
+      body: JSON.stringify({
+        host: document.getElementById("host").value,
+        port: Number(document.getElementById("port").value),
+        username: document.getElementById("username").value,
+        password: document.getElementById("password").value,
+        save_profile: document.getElementById("saveProfile").checked
+      })
+    });
+    renderSession(data.session);
+    document.getElementById("deviceOut").textContent = JSON.stringify(data.device, null, 2);
+    renderSwitches(data.device);
+  } catch (e) {
+    alert("Błąd połączenia: " + e.message);
+    await refreshStatus();
+  }
+  await loadLogs();
+}
+
+async function refreshCam() {
+  try {
+    const data = await api("/api/refresh");
+    document.getElementById("deviceOut").textContent = JSON.stringify(data.device, null, 2);
+    renderSwitches(data.device);
+  } catch (e) { alert(e.message); }
+  await loadLogs();
+}
+
+function renderSwitches(device) {
+  const box = document.getElementById("switchesBox");
+  const feats = (device && device.features) || {};
+  box.innerHTML = "";
+  for (const [id, f] of Object.entries(feats)) {
+    if (f.type === "Type.Switch") {
+      const btn = document.createElement("button");
+      btn.className = f.value ? "" : "secondary";
+      btn.textContent = `${f.name}: ${f.value ? "ON" : "OFF"}`;
+      btn.onclick = () => toggleFeature(id, !f.value);
+      box.appendChild(btn);
+    }
+  }
+  if (!box.children.length) box.textContent = "Brak wykrytych przełączników.";
+}
+
+async function toggleFeature(featureId, newVal) {
+  try {
+    const data = await api("/api/feature", {
+      method: "POST",
+      body: JSON.stringify({
+        feature_id: featureId,
+        value: newVal,
+        confirm_write: document.getElementById("confirmFeatureWrite").checked
+      })
+    });
+    document.getElementById("deviceOut").textContent = JSON.stringify(data.device, null, 2);
+    renderSwitches(data.device);
+  } catch (e) { alert(e.message); }
+  await loadLogs();
+}
+
+async function sendPtz(actionId) {
+  try {
+    await api("/api/ptz", {
+      method: "POST",
+      body: JSON.stringify({
+        action_id: actionId,
+        confirm_write: document.getElementById("confirmFeatureWrite").checked
+      })
+    });
+  } catch (e) { alert(e.message); }
+  await loadLogs();
+}
+
+async function saveRtspAccount() {
+  const errEl = document.getElementById("videoErr");
+  try {
+    const data = await api("/api/rtsp-account", {
+      method: "POST",
+      body: JSON.stringify({
+        username: document.getElementById("rtspUser").value.trim(),
+        password: document.getElementById("rtspPass").value,
+        confirm_write: document.getElementById("confirmFeatureWrite").checked
+      })
+    });
+    errEl.style.color = "var(--ok)";
+    errEl.textContent = "Konto RTSP zapisane! Kliknij Start.";
+    document.getElementById("rawOut").textContent = JSON.stringify(data, null, 2);
+  } catch (e) {
+    errEl.style.color = "var(--err)";
+    errEl.textContent = e.message;
+  }
+  await loadLogs();
+}
+
+async function startVideo() {
+  const stream = document.getElementById("rtspStream").value;
+  const user = document.getElementById("rtspUser").value.trim();
+  const pass = document.getElementById("rtspPass").value;
+  const errEl = document.getElementById("videoErr");
+  const img = document.getElementById("videoFeed");
+  errEl.textContent = "Łączenie ze strumieniem RTSP...";
+  const params = new URLSearchParams({ stream, t: String(Date.now()) });
+  if (user) params.set("rtsp_user", user);
+  if (pass) params.set("rtsp_pass", pass);
+  const url = `/api/video/mjpeg?${params.toString()}`;
+  img.onload = () => { errEl.textContent = ""; };
+  img.onerror = async () => {
+    img.style.display = "none";
+    try {
+      const r = await fetch(url);
+      const d = await r.json();
+      errEl.textContent = d.detail || "Błąd strumienia wideo.";
+    } catch (e) {
+      errEl.textContent = "Nie udało się pobrać strumienia wideo.";
+    }
+    await loadLogs();
+  };
+  img.src = url;
+  img.style.display = "block";
+}
+
+function stopVideo() {
+  const img = document.getElementById("videoFeed");
+  img.src = "";
+  img.style.display = "none";
+  document.getElementById("videoErr").textContent = "";
+}
+
+async function disconnectCam() {
+  const data = await api("/api/disconnect", { method: "POST" });
+  renderSession(data.session);
+}
+
+async function unlockGuard() {
+  const data = await api("/api/guard/unlock", { method: "POST" });
+  renderSession(data.session);
+}
+
+async function scanWifi() {
+  try {
+    const data = await api("/api/wifi/scan");
+    const tbody = document.querySelector("#wifiTable tbody");
+    tbody.innerHTML = "";
+    for (const n of data.networks) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${n.ssid || ""}</td><td>${n.rssi ?? ""}</td><td>${n.auth ?? "?"}/${n.encryption ?? "?"}</td><td><button class="secondary" onclick="pickWifi('${(n.ssid || "").replace(/'/g, "\\'")}', ${n.auth ?? 4}, ${n.encryption ?? 3})">Wybierz</button></td>`;
+      tbody.appendChild(tr);
+    }
+  } catch (e) { alert(e.message); }
+  await loadLogs();
+}
+
+function pickWifi(ssid, auth, enc) {
+  document.getElementById("wifiSsid").value = ssid;
+  document.getElementById("wifiAuth").value = auth;
+  document.getElementById("wifiEnc").value = enc;
+}
+
+async function joinWifi() {
+  try {
+    const data = await api("/api/wifi/join", {
+      method: "POST",
+      body: JSON.stringify({
+        ssid: document.getElementById("wifiSsid").value,
+        password: document.getElementById("wifiPass").value,
+        auth: Number(document.getElementById("wifiAuth").value),
+        encryption: Number(document.getElementById("wifiEnc").value),
+        confirm_write: document.getElementById("confirmWifiWrite").checked
+      })
+    });
+    document.getElementById("rawOut").textContent = JSON.stringify(data, null, 2);
+  } catch (e) { alert(e.message); }
+  await loadLogs();
+}
+
+async function sendRaw() {
+  try {
+    const payload = JSON.parse(document.getElementById("rawPayload").value);
+    const data = await api("/api/raw", {
+      method: "POST",
+      body: JSON.stringify({
+        payload,
+        confirm_write: document.getElementById("confirmRawWrite").checked
+      })
+    });
+    document.getElementById("rawOut").textContent = JSON.stringify(data, null, 2);
+  } catch (e) {
+    document.getElementById("rawOut").textContent = "BŁĄD: " + e.message;
+  }
+  await loadLogs();
+}
+
+async function loadLogs() {
+  const data = await api("/api/logs?limit=30");
+  document.getElementById("logsOut").textContent = JSON.stringify(data.logs, null, 2);
+}
+
+loadPreset();
+refreshStatus();
+loadLogs();
+</script>
+</body>
+</html>

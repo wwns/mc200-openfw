@@ -1,0 +1,596 @@
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <csignal>
+#include <cstdint>
+#include <deque>
+#include <vector>
+#include <pthread.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <sys/time.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+
+extern "C" {
+#include <imp/imp_common.h>
+#include <imp/imp_system.h>
+#include <imp/imp_isp.h>
+#include <imp/imp_framesource.h>
+#include <imp/imp_encoder.h>
+}
+
+#include <liveMedia.hh>
+#include <BasicUsageEnvironment.hh>
+#include <GroupsockHelper.hh>
+#include <H264VideoRTPSink.hh>
+#include <H264VideoStreamDiscreteFramer.hh>
+#include <OnDemandServerMediaSubsession.hh>
+
+struct NaluPacket {
+    std::vector<uint8_t> data;
+    struct timeval pts;
+};
+
+static volatile bool g_running = true;
+static volatile bool g_snap_req = false;
+static volatile bool g_reload_req = false;
+static char g_watch_loop = 0;
+static IMPSensorInfo g_sinfo;
+static int g_fps = 25;
+static int g_bitrate = 2048;
+static int g_width = 1920;
+static int g_height = 1080;
+static int g_port = 554;
+
+// Dynamic runtime config from /tmp/sd/openfw.conf
+static int g_brightness = 128;
+static int g_contrast = 128;
+static int g_saturation = 128;
+static int g_sharpness = 128;
+static int g_hflip = 0;
+static int g_vflip = 0;
+static int g_antiflicker = 50;
+static int g_night_mode = 0;
+static int g_sd_rec_enable = 1;
+static int g_sd_seg_sec = 60;
+static int g_sd_keep_free_mb = 500;
+
+static void load_config(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        char* eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char* k = line;
+        char* v = eq + 1;
+        size_t vl = strlen(v);
+        while (vl > 0 && (v[vl - 1] == '\n' || v[vl - 1] == '\r')) v[--vl] = '\0';
+        if (strcmp(k, "fps") == 0) g_fps = atoi(v);
+        else if (strcmp(k, "bitrate") == 0) g_bitrate = atoi(v);
+        else if (strcmp(k, "width") == 0) g_width = atoi(v);
+        else if (strcmp(k, "height") == 0) g_height = atoi(v);
+        else if (strcmp(k, "brightness") == 0) g_brightness = atoi(v);
+        else if (strcmp(k, "contrast") == 0) g_contrast = atoi(v);
+        else if (strcmp(k, "saturation") == 0) g_saturation = atoi(v);
+        else if (strcmp(k, "sharpness") == 0) g_sharpness = atoi(v);
+        else if (strcmp(k, "hflip") == 0) g_hflip = atoi(v);
+        else if (strcmp(k, "vflip") == 0) g_vflip = atoi(v);
+        else if (strcmp(k, "antiflicker") == 0) g_antiflicker = atoi(v);
+        else if (strcmp(k, "night_mode") == 0) g_night_mode = atoi(v);
+        else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
+        else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
+        else if (strcmp(k, "sd_keep_free_mb") == 0) g_sd_keep_free_mb = atoi(v);
+    }
+    fclose(f);
+    if (g_fps < 5 || g_fps > 30) g_fps = 25;
+    if (g_sd_seg_sec < 10) g_sd_seg_sec = 60;
+    if (g_sd_keep_free_mb < 100) g_sd_keep_free_mb = 500;
+}
+
+static void apply_isp_settings() {
+    IMP_ISP_Tuning_SetISPRunningMode(g_night_mode ? IMPISP_RUNNING_MODE_NIGHT : IMPISP_RUNNING_MODE_DAY);
+    IMP_ISP_Tuning_SetBrightness((unsigned char)g_brightness);
+    IMP_ISP_Tuning_SetContrast((unsigned char)g_contrast);
+    IMP_ISP_Tuning_SetSaturation((unsigned char)g_saturation);
+    IMP_ISP_Tuning_SetSharpness((unsigned char)g_sharpness);
+    IMP_ISP_Tuning_SetISPHflip(g_hflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
+    IMP_ISP_Tuning_SetISPVflip(g_vflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
+    IMP_ISP_Tuning_SetAntiFlickerAttr(g_antiflicker == 60 ? IMPISP_ANTIFLICKER_60HZ : IMPISP_ANTIFLICKER_50HZ);
+}
+
+class H264LiveSource;
+static pthread_mutex_t g_q_mutex = PTHREAD_MUTEX_INITIALIZER;
+static std::deque<NaluPacket> g_nalu_queue;
+static H264LiveSource* g_active_source = nullptr;
+static TaskScheduler* g_scheduler = nullptr;
+static EventTriggerId g_trigger_id = 0;
+
+static void sig_handler(int) {
+    g_running = false;
+    g_watch_loop = 1;
+}
+
+static void sig_snap_handler(int) {
+    g_snap_req = true;
+}
+
+static void sig_night_handler(int) {
+    g_reload_req = true;
+}
+
+static void strip_start_code(const uint8_t* buf, uint32_t len, const uint8_t*& out, uint32_t& out_len) {
+    if (len >= 4 && buf[0] == 0 && buf[1] == 0 && buf[2] == 0 && buf[3] == 1) {
+        out = buf + 4;
+        out_len = len - 4;
+    } else if (len >= 3 && buf[0] == 0 && buf[1] == 0 && buf[2] == 1) {
+        out = buf + 3;
+        out_len = len - 3;
+    } else {
+        out = buf;
+        out_len = len;
+    }
+}
+
+class H264LiveSource : public FramedSource {
+public:
+    static H264LiveSource* createNew(UsageEnvironment& env) {
+        return new H264LiveSource(env);
+    }
+
+    static void deliverFrame0(void* clientData) {
+        if (clientData) ((H264LiveSource*)clientData)->deliverFrame();
+    }
+
+protected:
+    H264LiveSource(UsageEnvironment& env) : FramedSource(env) {
+        pthread_mutex_lock(&g_q_mutex);
+        g_nalu_queue.clear();
+        g_active_source = this;
+        pthread_mutex_unlock(&g_q_mutex);
+        IMP_Encoder_RequestIDR(0);
+    }
+
+    ~H264LiveSource() override {
+        pthread_mutex_lock(&g_q_mutex);
+        if (g_active_source == this) g_active_source = nullptr;
+        g_nalu_queue.clear();
+        pthread_mutex_unlock(&g_q_mutex);
+    }
+
+    void doGetNextFrame() override {
+        deliverFrame();
+    }
+
+private:
+    void deliverFrame() {
+        if (!isCurrentlyAwaitingData()) return;
+
+        NaluPacket pkt;
+        bool has_pkt = false;
+        pthread_mutex_lock(&g_q_mutex);
+        if (!g_nalu_queue.empty()) {
+            pkt = std::move(g_nalu_queue.front());
+            g_nalu_queue.pop_front();
+            has_pkt = true;
+        }
+        pthread_mutex_unlock(&g_q_mutex);
+
+        if (!has_pkt) return;
+
+        if (pkt.data.size() > fMaxSize) {
+            fFrameSize = fMaxSize;
+            fNumTruncatedBytes = pkt.data.size() - fMaxSize;
+        } else {
+            fFrameSize = pkt.data.size();
+            fNumTruncatedBytes = 0;
+        }
+        memcpy(fTo, pkt.data.data(), fFrameSize);
+        fPresentationTime = pkt.pts;
+        fDurationInMicroseconds = 0;
+        FramedSource::afterGetting(this);
+    }
+};
+
+class H264LiveSubsession : public OnDemandServerMediaSubsession {
+public:
+    static H264LiveSubsession* createNew(UsageEnvironment& env, Boolean reuseFirstSource) {
+        return new H264LiveSubsession(env, reuseFirstSource);
+    }
+
+protected:
+    H264LiveSubsession(UsageEnvironment& env, Boolean reuseFirstSource)
+        : OnDemandServerMediaSubsession(env, reuseFirstSource), fAuxSDPLine(nullptr), fDummyRTPSink(nullptr), fDoneFlag(0) {}
+
+    ~H264LiveSubsession() override {
+        delete[] fAuxSDPLine;
+    }
+
+    FramedSource* createNewStreamSource(unsigned /*clientSessionId*/, unsigned& estBitrate) override {
+        estBitrate = g_bitrate;
+        H264LiveSource* src = H264LiveSource::createNew(envir());
+        return H264VideoStreamDiscreteFramer::createNew(envir(), src);
+    }
+
+    RTPSink* createNewRTPSink(Groupsock* rtpGroupsock, unsigned char rtpPayloadTypeIfDynamic, FramedSource* /*inputSource*/) override {
+        return H264VideoRTPSink::createNew(envir(), rtpGroupsock, rtpPayloadTypeIfDynamic);
+    }
+
+    char const* getAuxSDPLine(RTPSink* rtpSink, FramedSource* inputSource) override {
+        if (fAuxSDPLine != nullptr) return fAuxSDPLine;
+        if (fDummyRTPSink == nullptr) {
+            fDummyRTPSink = rtpSink;
+            fDummyRTPSink->startPlaying(*inputSource, afterPlayingDummy, this);
+            checkForAuxSDPLine(this);
+        }
+        envir().taskScheduler().doEventLoop(&fDoneFlag);
+        return fAuxSDPLine;
+    }
+
+private:
+    static void afterPlayingDummy(void* clientData) {
+        ((H264LiveSubsession*)clientData)->afterPlayingDummy1();
+    }
+    void afterPlayingDummy1() {
+        envir().taskScheduler().unscheduleDelayedTask(nextTask());
+        setDoneFlag();
+    }
+    static void checkForAuxSDPLine(void* clientData) {
+        ((H264LiveSubsession*)clientData)->checkForAuxSDPLine1();
+    }
+    void checkForAuxSDPLine1() {
+        nextTask() = nullptr;
+        if (fDummyRTPSink != nullptr && fDummyRTPSink->auxSDPLine() != nullptr) {
+            fAuxSDPLine = strDup(fDummyRTPSink->auxSDPLine());
+            fDummyRTPSink = nullptr;
+            setDoneFlag();
+        } else {
+            nextTask() = envir().taskScheduler().scheduleDelayedTask(100000, checkForAuxSDPLine, this);
+        }
+    }
+    void setDoneFlag() { fDoneFlag = ~0; }
+
+    char* fAuxSDPLine;
+    RTPSink* fDummyRTPSink;
+    char fDoneFlag;
+};
+
+static void rotate_sd_recordings() {
+    struct statvfs st;
+    if (statvfs("/tmp/sd", &st) != 0) return;
+    unsigned long long free_mb = ((unsigned long long)st.f_bavail * st.f_frsize) / (1024ULL * 1024ULL);
+    if (free_mb >= (unsigned long long)g_sd_keep_free_mb) return;
+
+    DIR* d = opendir("/tmp/sd/rec");
+    if (!d) return;
+    char oldest[256] = {0};
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strncmp(ent->d_name, "REC_", 4) != 0) continue;
+        if (oldest[0] == '\0' || strcmp(ent->d_name, oldest) < 0) {
+            snprintf(oldest, sizeof(oldest), "%s", ent->d_name);
+        }
+    }
+    closedir(d);
+    if (oldest[0] != '\0') {
+        char full[300];
+        snprintf(full, sizeof(full), "/tmp/sd/rec/%s", oldest);
+        unlink(full);
+    }
+}
+
+static bool is_idr_stream(const IMPEncoderStream& stream) {
+    for (uint32_t i = 0; i < stream.packCount; ++i) {
+        const uint8_t* raw = (const uint8_t*)(uintptr_t)stream.pack[i].virAddr;
+        uint32_t raw_len = stream.pack[i].length;
+        const uint8_t* nalu = nullptr;
+        uint32_t nalu_len = 0;
+        strip_start_code(raw, raw_len, nalu, nalu_len);
+        if (nalu && nalu_len > 0 && ((nalu[0] & 0x1f) == 5 || (nalu[0] & 0x1f) == 7)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void* encoder_thread_fn(void*) {
+    FILE* rec_fp = nullptr;
+    time_t rec_start = 0;
+    mkdir("/tmp/sd/rec", 0755);
+
+    while (g_running) {
+        if (IMP_Encoder_PollingStream(0, 1000) < 0) continue;
+
+        IMPEncoderStream stream;
+        memset(&stream, 0, sizeof(stream));
+        if (IMP_Encoder_GetStream(0, &stream, 1) < 0) continue;
+
+        struct timeval now;
+        gettimeofday(&now, nullptr);
+
+        // SD recording (splits cleanly on IDR/SPS)
+        if (g_sd_rec_enable) {
+            bool idr = is_idr_stream(stream);
+            if ((rec_fp == nullptr && idr) || (rec_fp != nullptr && (now.tv_sec - rec_start) >= g_sd_seg_sec && idr)) {
+                if (rec_fp) { fclose(rec_fp); rec_fp = nullptr; }
+                rotate_sd_recordings();
+                struct tm tm_now;
+                localtime_r(&now.tv_sec, &tm_now);
+                char fname[128];
+                snprintf(fname, sizeof(fname), "/tmp/sd/rec/REC_%04d%02d%02d_%02d%02d%02d.h264",
+                         tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+                         tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
+                rec_fp = fopen(fname, "wb");
+                rec_start = now.tv_sec;
+            }
+            if (rec_fp) {
+                for (uint32_t i = 0; i < stream.packCount; ++i) {
+                    fwrite((const void*)(uintptr_t)stream.pack[i].virAddr, 1, stream.pack[i].length, rec_fp);
+                }
+            }
+        } else if (rec_fp) {
+            fclose(rec_fp);
+            rec_fp = nullptr;
+        }
+
+        H264LiveSource* target = nullptr;
+        pthread_mutex_lock(&g_q_mutex);
+        target = g_active_source;
+        if (target != nullptr) {
+            if (g_nalu_queue.size() > 30) {
+                g_nalu_queue.clear();
+            }
+            for (uint32_t i = 0; i < stream.packCount; ++i) {
+                const uint8_t* raw = (const uint8_t*)(uintptr_t)stream.pack[i].virAddr;
+                uint32_t raw_len = stream.pack[i].length;
+                const uint8_t* nalu = nullptr;
+                uint32_t nalu_len = 0;
+                strip_start_code(raw, raw_len, nalu, nalu_len);
+                if (nalu && nalu_len > 0) {
+                    NaluPacket pkt;
+                    pkt.data.assign(nalu, nalu + nalu_len);
+                    pkt.pts = now;
+                    g_nalu_queue.push_back(std::move(pkt));
+                }
+            }
+        }
+        pthread_mutex_unlock(&g_q_mutex);
+
+        if (target != nullptr && g_scheduler != nullptr && g_trigger_id != 0) {
+            g_scheduler->triggerEvent(g_trigger_id, target);
+        }
+
+        IMP_Encoder_ReleaseStream(0, &stream);
+    }
+    if (rec_fp) fclose(rec_fp);
+    return nullptr;
+}
+
+static void* jpeg_thread_fn(void*) {
+    while (g_running) {
+        if (g_reload_req) {
+            g_reload_req = false;
+            load_config("/tmp/sd/openfw.conf");
+            FILE* nf = fopen("/tmp/openfw_night", "r");
+            if (nf) { fscanf(nf, "%d", &g_night_mode); fclose(nf); }
+            apply_isp_settings();
+            printf("[openfw_rtsp] Config reloaded (night=%d, bri=%d, con=%d, sat=%d, sha=%d, sd_rec=%d)\n",
+                   g_night_mode, g_brightness, g_contrast, g_saturation, g_sharpness, g_sd_rec_enable);
+            fflush(stdout);
+        }
+        if (!g_snap_req) {
+            usleep(50000);
+            continue;
+        }
+        g_snap_req = false;
+        if (IMP_Encoder_StartRecvPic(1) < 0) continue;
+        if (IMP_Encoder_PollingStream(1, 1000) == 0) {
+            IMPEncoderStream stream;
+            memset(&stream, 0, sizeof(stream));
+            if (IMP_Encoder_GetStream(1, &stream, 1) == 0) {
+                FILE* fp = fopen("/tmp/snap.jpg.tmp", "wb");
+                if (fp) {
+                    for (uint32_t i = 0; i < stream.packCount; ++i) {
+                        fwrite((const void*)(uintptr_t)stream.pack[i].virAddr, 1, stream.pack[i].length, fp);
+                    }
+                    fclose(fp);
+                    rename("/tmp/snap.jpg.tmp", "/tmp/snap.jpg");
+                }
+                IMP_Encoder_ReleaseStream(1, &stream);
+            }
+        }
+        IMP_Encoder_StopRecvPic(1);
+    }
+    return nullptr;
+}
+
+static int init_imp() {
+    memset(&g_sinfo, 0, sizeof(g_sinfo));
+    strcpy(g_sinfo.name, "sc2331");
+    g_sinfo.cbus_type = TX_SENSOR_CONTROL_INTERFACE_I2C;
+    strcpy(g_sinfo.i2c.type, "sc2331");
+    g_sinfo.i2c.addr = 0x30;
+
+    if (IMP_ISP_Open() < 0) return -1;
+    if (IMP_ISP_AddSensor(&g_sinfo) < 0) return -1;
+    if (IMP_ISP_EnableSensor() < 0) return -1;
+    if (IMP_System_Init() < 0) return -1;
+    if (IMP_ISP_EnableTuning() < 0) return -1;
+    IMP_ISP_Tuning_SetISPBypass(IMPISP_TUNING_OPS_MODE_ENABLE);
+    IMPISPWB wb = {ISP_CORE_WB_MODE_AUTO, 0, 0};
+    IMP_ISP_Tuning_SetWB(&wb);
+    apply_isp_settings();
+    IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
+
+    IMPFSChnAttr fs;
+    memset(&fs, 0, sizeof(fs));
+    fs.pixFmt = PIX_FMT_NV12;
+    fs.outFrmRateNum = g_fps;
+    fs.outFrmRateDen = 1;
+    fs.nrVBs = 2;
+    fs.type = FS_PHY_CHANNEL;
+    fs.picWidth = g_width;
+    fs.picHeight = g_height;
+    if (g_width != 1920 || g_height != 1080) {
+        fs.scaler.enable = 1;
+        fs.scaler.outwidth = g_width;
+        fs.scaler.outheight = g_height;
+    }
+
+    if (IMP_FrameSource_CreateChn(0, &fs) < 0) return -1;
+    if (IMP_FrameSource_SetChnAttr(0, &fs) < 0) return -1;
+
+    if (IMP_Encoder_CreateGroup(0) < 0) return -1;
+    IMPEncoderCHNAttr enc;
+    memset(&enc, 0, sizeof(enc));
+    enc.encAttr.enType = PT_H264;
+    enc.encAttr.profile = 1;
+    enc.encAttr.picWidth = g_width;
+    enc.encAttr.picHeight = g_height;
+    enc.rcAttr.outFrmRate.frmRateNum = g_fps;
+    enc.rcAttr.outFrmRate.frmRateDen = 1;
+    enc.rcAttr.maxGop = g_fps;
+    enc.rcAttr.attrRcMode.rcMode = ENC_RC_MODE_CBR;
+    enc.rcAttr.attrRcMode.attrH264Cbr.outBitRate = g_bitrate;
+    enc.rcAttr.attrRcMode.attrH264Cbr.maxQp = 42;
+    enc.rcAttr.attrRcMode.attrH264Cbr.minQp = 16;
+    enc.rcAttr.attrRcMode.attrH264Cbr.iBiasLvl = 0;
+    enc.rcAttr.attrRcMode.attrH264Cbr.frmQPStep = 3;
+    enc.rcAttr.attrRcMode.attrH264Cbr.gopQPStep = 15;
+    enc.rcAttr.attrRcMode.attrH264Cbr.adaptiveMode = false;
+    enc.rcAttr.attrRcMode.attrH264Cbr.gopRelation = false;
+
+    if (IMP_Encoder_CreateChn(0, &enc) < 0) return -1;
+    if (IMP_Encoder_RegisterChn(0, 0) < 0) return -1;
+
+    IMPCell fs_cell = {DEV_ID_FS, 0, 0};
+    IMPCell enc_cell = {DEV_ID_ENC, 0, 0};
+    if (IMP_System_Bind(&fs_cell, &enc_cell) < 0) return -1;
+
+    if (IMP_FrameSource_EnableChn(0) < 0) return -1;
+    if (IMP_Encoder_StartRecvPic(0) < 0) return -1;
+
+    // Channel 1: 1280x720 on-demand JPEG snapshot
+    IMPFSChnAttr fs1;
+    memset(&fs1, 0, sizeof(fs1));
+    fs1.pixFmt = PIX_FMT_NV12;
+    fs1.outFrmRateNum = g_fps;
+    fs1.outFrmRateDen = 1;
+    fs1.nrVBs = 1;
+    fs1.type = FS_PHY_CHANNEL;
+    fs1.picWidth = 1280;
+    fs1.picHeight = 720;
+    fs1.scaler.enable = 1;
+    fs1.scaler.outwidth = 1280;
+    fs1.scaler.outheight = 720;
+    if (IMP_FrameSource_CreateChn(1, &fs1) == 0 && IMP_FrameSource_SetChnAttr(1, &fs1) == 0) {
+        if (IMP_Encoder_CreateGroup(1) == 0) {
+            IMPEncoderCHNAttr jenc;
+            memset(&jenc, 0, sizeof(jenc));
+            jenc.encAttr.enType = PT_JPEG;
+            jenc.encAttr.profile = 0;
+            jenc.encAttr.picWidth = 1280;
+            jenc.encAttr.picHeight = 720;
+            if (IMP_Encoder_CreateChn(1, &jenc) == 0 && IMP_Encoder_RegisterChn(1, 1) == 0) {
+                IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
+                IMPCell enc1_cell = {DEV_ID_ENC, 1, 0};
+                if (IMP_System_Bind(&fs1_cell, &enc1_cell) == 0) {
+                    IMP_FrameSource_EnableChn(1);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static void deinit_imp() {
+    IMP_Encoder_StopRecvPic(1);
+    IMP_FrameSource_DisableChn(1);
+    IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
+    IMPCell enc1_cell = {DEV_ID_ENC, 1, 0};
+    IMP_System_UnBind(&fs1_cell, &enc1_cell);
+    IMP_Encoder_UnRegisterChn(1);
+    IMP_Encoder_DestroyChn(1);
+    IMP_Encoder_DestroyGroup(1);
+    IMP_FrameSource_DestroyChn(1);
+    IMP_Encoder_StopRecvPic(0);
+    IMP_FrameSource_DisableChn(0);
+    IMPCell fs_cell = {DEV_ID_FS, 0, 0};
+    IMPCell enc_cell = {DEV_ID_ENC, 0, 0};
+    IMP_System_UnBind(&fs_cell, &enc_cell);
+    IMP_Encoder_UnRegisterChn(0);
+    IMP_Encoder_DestroyChn(0);
+    IMP_Encoder_DestroyGroup(0);
+    IMP_FrameSource_DestroyChn(0);
+    IMP_System_Exit();
+    IMP_ISP_DisableSensor();
+    IMP_ISP_DelSensor(&g_sinfo);
+    IMP_ISP_Close();
+}
+
+int main(int argc, char** argv) {
+    load_config("/tmp/sd/openfw.conf");
+    int opt;
+    while ((opt = getopt(argc, argv, "f:b:w:h:p:")) != -1) {
+        if (opt == 'f') g_fps = atoi(optarg);
+        else if (opt == 'b') g_bitrate = atoi(optarg);
+        else if (opt == 'w') g_width = atoi(optarg);
+        else if (opt == 'h') g_height = atoi(optarg);
+        else if (opt == 'p') g_port = atoi(optarg);
+    }
+
+    signal(SIGINT, sig_handler);
+    signal(SIGTERM, sig_handler);
+    signal(SIGUSR1, sig_snap_handler);
+    signal(SIGUSR2, sig_night_handler);
+    signal(SIGPIPE, SIG_IGN);
+
+    FILE* pidf = fopen("/tmp/openfw_rtsp.pid", "w");
+    if (pidf) { fprintf(pidf, "%d\n", getpid()); fclose(pidf); }
+
+    printf("[openfw_rtsp] Init IMP %dx%d @ %dfps, %dkbps...\n", g_width, g_height, g_fps, g_bitrate);
+    if (init_imp() < 0) {
+        fprintf(stderr, "[openfw_rtsp] IMP init failed!\n");
+        return 1;
+    }
+
+    OutPacketBuffer::maxSize = 300000;
+    g_scheduler = BasicTaskScheduler::createNew();
+    UsageEnvironment* env = BasicUsageEnvironment::createNew(*g_scheduler);
+    g_trigger_id = g_scheduler->createEventTrigger(H264LiveSource::deliverFrame0);
+
+    RTSPServer* rtspServer = RTSPServer::createNew(*env, g_port);
+    if (!rtspServer) {
+        fprintf(stderr, "[openfw_rtsp] Failed to bind RTSP port %d: %s\n", g_port, env->getResultMsg());
+        deinit_imp();
+        return 1;
+    }
+
+    ServerMediaSession* sms = ServerMediaSession::createNew(*env, "ch0", "ch0", "OpenFW MC200 Live");
+    sms->addSubsession(H264LiveSubsession::createNew(*env, True));
+    rtspServer->addServerMediaSession(sms);
+
+    char* url = rtspServer->rtspURL(sms);
+    printf("[openfw_rtsp] Streaming on %s\n", url);
+    fflush(stdout);
+    delete[] url;
+
+    pthread_t enc_tid, jpg_tid;
+    pthread_create(&enc_tid, nullptr, encoder_thread_fn, nullptr);
+    pthread_create(&jpg_tid, nullptr, jpeg_thread_fn, nullptr);
+
+    g_scheduler->doEventLoop(&g_watch_loop);
+
+    g_running = false;
+    pthread_join(enc_tid, nullptr);
+    pthread_join(jpg_tid, nullptr);
+    Medium::close(rtspServer);
+    env->reclaim();
+    delete g_scheduler;
+    deinit_imp();
+    printf("[openfw_rtsp] Clean exit.\n");
+    return 0;
+}

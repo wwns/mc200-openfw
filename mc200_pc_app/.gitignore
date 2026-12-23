@@ -1,0 +1,13 @@
+.venv/
+.venv_gui/
+__pycache__/
+*.pyc
+.env
+.env.*
+profiles.json
+logs/
+*.log
+build/
+dist/
+*.spec
+*.exe

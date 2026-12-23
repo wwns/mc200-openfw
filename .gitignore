@@ -1,0 +1,45 @@
+# Secrets, credentials & local device state
+.env
+.env.*
+*.pem
+*.key
+id_*
+profiles.json
+wpa.conf
+root_passwd.line
+dropbear_*_host_key
+logs/
+
+# Firmware dumps, SDKs & unpacked FW (local only)
+CAMERA_NVMP/
+Mercusys/
+analysis/
+*.bin
+*.tar.gz
+*.tar.bz2
+*.zip
+*.exe
+*.png
+code.md
+mc200_diagnostyka.md
+
+# 3rd-party sources & build artifacts
+openfw/3rdparty/
+openfw/dropbear-2024.86/
+openfw/sd_stage/dropbearmulti
+openfw/sd_stage/prudynt-T23-*
+openfw/sd_stage/settime
+openfw/sd_stage/test_imp_vpu
+openfw/prudynt-t/
+openfw/sd_stage/openfw_rtsp
+openfw/sd_stage/openfw_web
+openfw/sd_stage/openfw_ptz
+openfw/sd_stage/openfw_ircut
+mc200_pc_app/build/
+mc200_pc_app/dist/
+mc200_pc_app/*.spec
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
