@@ -1,6 +1,6 @@
 # Kontekst projektu: Mercusys MC200 (EU V1) — lokalny konfigurator PC i analiza API/FW
 
-> Uwaga: Najnowszy rejestr metod zweryfikowanych na żywej kamerze (`192.168.77.21`) znajduje się w [MC200_ZWERYFIKOWANE_FUNKCJE.md](MC200_ZWERYFIKOWANE_FUNKCJE.md), a pełna analiza zrzutu `MC200_orig.bin` i GPL SDK w [MC200_SCIAGA.md](MC200_SCIAGA.md).
+> Uwaga: Najnowszy rejestr metod zweryfikowanych na żywej kamerze (`<CAMERA_IP>`) znajduje się w [MC200_ZWERYFIKOWANE_FUNKCJE.md](MC200_ZWERYFIKOWANE_FUNKCJE.md), a pełna analiza zrzutu `MC200_orig.bin` i GPL SDK w [MC200_SCIAGA.md](MC200_SCIAGA.md).
 
 ## 1. Cel projektu
 1. Stworzenie aplikacji na **Windows 11** (`mc200_pc_app/` w **PySide6 + PyInstaller + NSIS**) do lokalnej konfiguracji i analizy API kamery **Mercusys MC200 (EU/1.0)** bez aplikacji mobilnej MERCUSYS i bez chmury producenta.

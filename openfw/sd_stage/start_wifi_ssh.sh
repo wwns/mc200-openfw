@@ -2,9 +2,9 @@
 # OpenFW Stage 1: Wi-Fi (WQ9001 hawk_usb.ko) + Dropbear SSH z karty SD
 # Przed uruchomieniem ustaw swoje SSID/haslo w /tmp/sd/wpa.conf oraz IP ponizej.
 
-CAM_IP="192.168.77.21"
+CAM_IP="192.168.1.100"
 NETMASK="255.255.255.0"
-GW_IP="192.168.77.1"
+GW_IP="192.168.1.1"
 
 mkdir -p /dev/pts /var/run/wpa_supplicant /tmp/etc
 mount -t devpts devpts /dev/pts 2>/dev/null

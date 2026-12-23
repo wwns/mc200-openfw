@@ -4,7 +4,7 @@
 
 ---
 
-## 1. DZIAŁA (potwierdzone na żywej kamerze `192.168.77.21`)
+## 1. DZIAŁA (potwierdzone na żywej kamerze `<CAMERA_IP>`)
 
 | Obszar | Metoda / Protokół | Potwierdzony wynik | Uwagi |
 |---|---|---|---|

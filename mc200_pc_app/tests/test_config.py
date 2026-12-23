@@ -13,7 +13,7 @@ class TestConfigProfiles(unittest.TestCase):
             p_path = Path(tmpdir) / "profiles.json"
             prof = CameraProfile(
                 name="default",
-                host="192.168.77.21",
+                host="192.168.1.100",
                 username="admin",
                 password="cam_secret_password",
                 save_password=False,

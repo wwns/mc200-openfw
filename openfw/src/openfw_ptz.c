@@ -151,10 +151,17 @@ int main(int argc, char **argv) {
             printf("PTZ motor=%u quick_cali done\n", m);
         }
     } else if (strcmp(argv[1], "center") == 0) {
+        /* Stock factory-center angles from oem.config:
+         *   Pan  (m=0): x_factory_angle=162 in 0..340 (ref=340, fwd=-1 -> 178 deg from endstop)
+         *   Tilt (m=1): y_factory_angle=0   in -15..55 (ref=-15, fwd=1 -> 15 deg from endstop)
+         */
+        static const int32_t factory_offset_deg[2] = { 178, 15 };
         for (uint32_t m = 0; m < 2; ++m) {
             struct tmi_motor_cap cap;
             if (get_cap(fd, m, &cap) < 0) { perror("ioctl cap"); close(fd); return 1; }
-            int32_t target = cap.total_steps / 2;
+            int32_t target = (cap.angle_range > 0)
+                ? (int32_t)(((int64_t)cap.total_steps * factory_offset_deg[m]) / cap.angle_range)
+                : (cap.total_steps / 2);
             memset(&msg, 0, sizeof(msg));
             msg.cmd = 1; // abs_move
             msg.flags = 1; // wait

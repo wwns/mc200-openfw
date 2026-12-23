@@ -1256,7 +1256,7 @@ class MainWindow(QMainWindow):
         self.profile_combo.currentTextChanged.connect(self.on_profile_changed)
 
         self.lbl_cam_ip = QLabel()
-        self.host_edit = QLineEdit("192.168.77.21")
+        self.host_edit = QLineEdit("192.168.1.100")
         self.host_edit.setMinimumWidth(98)
         self.host_edit.setMaximumWidth(130)
         self.user_edit = QLineEdit("admin")

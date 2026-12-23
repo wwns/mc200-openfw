@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Mercusys MC200 — OpenFW &amp; Local PC Configurator</title>
+  <style>
+    :root {
+      --bg-light: #f6f8fa;
+      --bg-dark: #0d1117;
+      --surface-light: #ffffff;
+      --surface-dark: #161b22;
+      --border-light: #d0d7de;
+      --border-dark: #30363d;
+      --text-light: #1f2328;
+      --text-dark: #e6edf3;
+      --muted-light: #59636e;
+      --muted-dark: #8b949e;
+      --accent-light: #0969da;
+      --accent-dark: #58a6ff;
+      --ok-light: #1a7f37;
+      --ok-dark: #3fb950;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --ok: var(--ok-light);
+
+      color-scheme: light dark;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --ok: var(--ok-dark);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+
+    .container {
+      max-inline-size: 980px;
+      margin-inline: auto;
+      padding-block: 2.5rem 4rem;
+      padding-inline: 1.25rem;
+    }
+
+    header {
+      border-block-end: 1px solid var(--border);
+      padding-block-end: 1.75rem;
+      margin-block-end: 2rem;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding-block: 0.2rem;
+      padding-inline: 0.6rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ok);
+      margin-block-end: 0.75rem;
+    }
+
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.75rem, 3.5vw, 2.4rem);
+      line-height: 1.2;
+    }
+
+    .lead {
+      margin: 0 0 1.25rem;
+      color: var(--muted);
+      max-inline-size: 68ch;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: safe center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding-block: 0.55rem;
+      padding-inline: 1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 1rem;
+      margin-block-end: 2.25rem;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.15rem 1.25rem;
+      min-inline-size: 0;
+    }
+
+    .card h2 {
+      margin: 0 0 0.45rem;
+      font-size: 1.05rem;
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    section + section {
+      margin-block-start: 2rem;
+    }
+
+    h2.section-title {
+      font-size: 1.25rem;
+      margin: 0 0 0.85rem;
+    }
+
+    pre {
+      margin: 0;
+      padding: 1rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      overflow-x: auto;
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+
+    footer {
+      margin-block-start: 3rem;
+      padding-block-start: 1.25rem;
+      border-block-start: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.88rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <span class="badge">Ingenic T23 • SC2331 • TMI8150B • WQ9001</span>
+      <h1>Mercusys MC200 (EU V1) — OpenFW</h1>
+      <p class="lead">
+        Cloud-free, non-destructive OpenFW runtime booted from microSD and a local Windows 11 PySide6 configurator for the Mercusys MC200 IP camera.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/wwns/mc200-openfw/releases">Download Releases</a>
+        <a class="btn" href="https://github.com/wwns/mc200-openfw">View Repository</a>
+      </div>
+    </header>
+
+    <section aria-labelledby="features-heading">
+      <h2 id="features-heading" class="section-title">Features</h2>
+      <div class="grid">
+        <article class="card">
+          <h2>RTSP H.264 Stream</h2>
+          <p><code>openfw_rtsp</code> streams 1080p @ 25 fps over RTSP (<code>/ch0</code>) using <code>live555</code> + <code>libimp.so</code>, with JPEG snapshots and SD segment recording.</p>
+        </article>
+        <article class="card">
+          <h2>Embedded Web UI (:80)</h2>
+          <p><code>openfw_web</code> serves a fast local dashboard with live JPEG preview, PTZ directional controls + Center, IR-Cut toggle, and ISP tuning.</p>
+        </article>
+        <article class="card">
+          <h2>Silent PTZ &amp; Factory Center</h2>
+          <p><code>openfw_ptz</code> drives <code>/dev/tmi8150b</code> with <code>oem.config</code> motor parameters, quick homing, and exact factory center calibration.</p>
+        </article>
+        <article class="card">
+          <h2>PC Configurator (Win 11)</h2>
+          <p><code>mc200_pc_app</code> provisions Wi-Fi, RTSP/ONVIF credentials, and diagnostics locally without vendor cloud or mobile apps.</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="quickstart-heading">
+      <h2 id="quickstart-heading" class="section-title">Quick Start (microSD Boot)</h2>
+      <pre><code>1. Extract openfw-mc200-sd-v0.1.0.tar.gz onto a FAT32 microSD card.
+2. Add your Wi-Fi credentials in wpa.conf and static IP in boot_openfw.sh.
+3. Boot from microSD via U-Boot / auto_boot_openfw.ps1 (flash remains untouched).
+4. Open http://&lt;CAMERA_IP&gt;/ or rtsp://&lt;CAMERA_IP&gt;/ch0.</code></pre>
+    </section>
+
+    <footer>
+      <span>Mercusys MC200 OpenFW Project</span>
+      <span><a href="https://github.com/wwns/mc200-openfw/releases">Latest Release</a></span>
+    </footer>
+  </main>
+</body>
+</html>

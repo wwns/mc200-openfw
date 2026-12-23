@@ -89,7 +89,7 @@ try {
     }
 
     if (Wait-For '\[OPENFW_READY\]' 25) {
-        Write-Host "`n[3/3] GOTOWE! Mozesz sie laczyc: ssh root@192.168.77.21" -ForegroundColor Green
+        Write-Host "`n[3/3] GOTOWE! Mozesz sie laczyc: ssh root@<CAMERA_IP>" -ForegroundColor Green
     } else {
         Write-Host "`n[UWAGA] Nie wykryto [OPENFW_READY] - sprawdz log powyzej." -ForegroundColor Yellow
     }
