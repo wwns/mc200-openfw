@@ -45,7 +45,8 @@ static const char INDEX_HTML[] =
 "<button class='sec' id='autoBtn' onclick='toggleAuto()'>Podglad: ON</button>"
 "<button class='sec' onclick='setNight(2)'>Tryb: Auto</button>"
 "<button class='sec' onclick='setNight(0)'>Dzien</button>"
-"<button class='sec' onclick='setNight(1)'>Noc B&W</button></div></div>"
+"<button class='sec' onclick='setNight(1)'>Noc B&W</button>"
+"<button class='sec' onclick='siren()'>Syrena (2s)</button></div></div>"
 "<div class='split'>"
 "<div class='card'><b>PTZ</b><div class='row' style='justify-content:center;'><div class='ptz'>"
 "<div></div><button onclick='ptz(1,1)'>Gora</button><div></div>"
@@ -85,6 +86,7 @@ static const char INDEX_HTML[] =
 "function ptzStop(){fetch('/api/ptz?stop=1');}"
 "function ptzCenter(){fetch('/api/ptz?center=1');}"
 "function setNight(m){document.getElementById('night_mode').value=String(m);saveCfg();setTimeout(loadSt,400);}"
+"function siren(){fetch('/api/siren');}"
 "function loadSt(){fetch('/api/status').then(r=>r.json()).then(j=>{"
 "document.getElementById('st').innerHTML='Uptime: '+j.uptime+'s | RAM: '+j.mem_free_kb+'/'+j.mem_total_kb+' KB | SD: '+j.sd_free_mb+' MB | Tryb: '+(j.night?'Noc':'Dzien')+' | IR LED: '+(j.ir_led?'ON':'OFF')+' (EV '+j.ev+') | RTSP: <code>rtsp://'+location.hostname+'/ch0</code>';});}"
 "function loadCfg(){fetch('/api/config').then(r=>r.json()).then(c=>{KEYS.forEach(k=>{if(c[k]!==undefined&&document.getElementById(k))document.getElementById(k).value=c[k];});});}"
@@ -320,6 +322,10 @@ static void handle_client(int cfd) {
         fprintf(stderr, "[ptz] cmd='%s' rc=%d\n", cmd, rc);
         fflush(stderr);
         return;
+    } else if (strcmp(path, "/api/siren") == 0) {
+        FILE *sf = fopen("/tmp/openfw_siren", "w");
+        if (sf) { fprintf(sf, "1\n"); fclose(sf); }
+        send_resp(cfd, "200 OK", "application/json", "{\"ok\":true}", 11);
     } else if (strcmp(path, "/api/ircut") == 0) {
         int mode = get_param_int(qs, "mode", 0) ? 1 : 0;
         FILE *nf = fopen("/tmp/openfw_night", "w");

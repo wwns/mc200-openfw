@@ -3,6 +3,7 @@
 #include <cstring>
 #include <csignal>
 #include <cstdint>
+#include <cmath>
 #include <deque>
 #include <vector>
 #include <pthread.h>
@@ -19,6 +20,7 @@ extern "C" {
 #include <imp/imp_isp.h>
 #include <imp/imp_framesource.h>
 #include <imp/imp_encoder.h>
+#include <imp/imp_audio.h>
 }
 
 #include <liveMedia.hh>
@@ -26,6 +28,7 @@ extern "C" {
 #include <GroupsockHelper.hh>
 #include <H264VideoRTPSink.hh>
 #include <H264VideoStreamDiscreteFramer.hh>
+#include <SimpleRTPSink.hh>
 #include <OnDemandServerMediaSubsession.hh>
 
 struct NaluPacket {
@@ -165,11 +168,40 @@ static void apply_isp_settings() {
 }
 
 class H264LiveSource;
+class PcmaLiveSource;
 static pthread_mutex_t g_q_mutex = PTHREAD_MUTEX_INITIALIZER;
 static std::deque<NaluPacket> g_nalu_queue;
 static H264LiveSource* g_active_source = nullptr;
 static TaskScheduler* g_scheduler = nullptr;
 static EventTriggerId g_trigger_id = 0;
+
+static pthread_mutex_t g_aq_mutex = PTHREAD_MUTEX_INITIALIZER;
+static std::deque<NaluPacket> g_audio_queue;
+static PcmaLiveSource* g_active_audio_source = nullptr;
+static EventTriggerId g_audio_trigger_id = 0;
+static bool g_audio_ok = false;
+
+static uint8_t linear2alaw(int16_t pcm_val) {
+    int pcm = pcm_val;
+    int mask;
+    int seg;
+    if (pcm >= 0) {
+        mask = 0xD5;
+    } else {
+        mask = 0x55;
+        pcm = -pcm - 1;
+        if (pcm < 0) pcm = 32767;
+    }
+    static const int seg_end[8] = {0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF, 0x3FFF, 0x7FFF};
+    for (seg = 0; seg < 8; seg++) {
+        if (pcm <= seg_end[seg]) break;
+    }
+    if (seg >= 8) return (uint8_t)(0x7F ^ mask);
+    uint8_t aval = (uint8_t)(seg << 4);
+    if (seg < 2) aval |= (uint8_t)((pcm >> 4) & 0x0F);
+    else aval |= (uint8_t)((pcm >> (seg + 3)) & 0x0F);
+    return (uint8_t)(aval ^ mask);
+}
 
 static void sig_handler(int) {
     g_running = false;
@@ -320,6 +352,81 @@ private:
     char fDoneFlag;
 };
 
+class PcmaLiveSource : public FramedSource {
+public:
+    static PcmaLiveSource* createNew(UsageEnvironment& env) {
+        return new PcmaLiveSource(env);
+    }
+
+    static void deliverFrame0(void* clientData) {
+        ((PcmaLiveSource*)clientData)->deliverFrame();
+    }
+
+protected:
+    PcmaLiveSource(UsageEnvironment& env) : FramedSource(env) {
+        pthread_mutex_lock(&g_aq_mutex);
+        g_active_audio_source = this;
+        g_audio_queue.clear();
+        pthread_mutex_unlock(&g_aq_mutex);
+    }
+
+    ~PcmaLiveSource() override {
+        pthread_mutex_lock(&g_aq_mutex);
+        if (g_active_audio_source == this) g_active_audio_source = nullptr;
+        pthread_mutex_unlock(&g_aq_mutex);
+    }
+
+    void doGetNextFrame() override {
+        deliverFrame();
+    }
+
+private:
+    void deliverFrame() {
+        if (!isCurrentlyAwaitingData()) return;
+        NaluPacket pkt;
+        bool has_pkt = false;
+        pthread_mutex_lock(&g_aq_mutex);
+        if (!g_audio_queue.empty()) {
+            pkt = std::move(g_audio_queue.front());
+            g_audio_queue.pop_front();
+            has_pkt = true;
+        }
+        pthread_mutex_unlock(&g_aq_mutex);
+        if (!has_pkt) return;
+        if (pkt.data.size() > fMaxSize) {
+            fFrameSize = fMaxSize;
+            fNumTruncatedBytes = pkt.data.size() - fMaxSize;
+        } else {
+            fFrameSize = pkt.data.size();
+            fNumTruncatedBytes = 0;
+        }
+        memcpy(fTo, pkt.data.data(), fFrameSize);
+        fPresentationTime = pkt.pts;
+        fDurationInMicroseconds = (fFrameSize * 1000000U) / 8000U;
+        FramedSource::afterGetting(this);
+    }
+};
+
+class PcmaLiveSubsession : public OnDemandServerMediaSubsession {
+public:
+    static PcmaLiveSubsession* createNew(UsageEnvironment& env, Boolean reuseFirstSource) {
+        return new PcmaLiveSubsession(env, reuseFirstSource);
+    }
+
+protected:
+    PcmaLiveSubsession(UsageEnvironment& env, Boolean reuseFirstSource)
+        : OnDemandServerMediaSubsession(env, reuseFirstSource) {}
+
+    FramedSource* createNewStreamSource(unsigned /*clientSessionId*/, unsigned& estBitrate) override {
+        estBitrate = 64;
+        return PcmaLiveSource::createNew(envir());
+    }
+
+    RTPSink* createNewRTPSink(Groupsock* rtpGroupsock, unsigned char /*rtpPayloadTypeIfDynamic*/, FramedSource* /*inputSource*/) override {
+        return SimpleRTPSink::createNew(envir(), rtpGroupsock, 8, 8000, "audio", "PCMA", 1, False, False);
+    }
+};
+
 static void rotate_sd_recordings() {
     struct statvfs st;
     if (statvfs("/tmp/sd", &st) != 0) return;
@@ -431,6 +538,8 @@ static void* encoder_thread_fn(void*) {
     return nullptr;
 }
 
+static void play_siren();
+
 static void* jpeg_thread_fn(void*) {
     int auto_tick = 0;
     int debounce_cnt = 0;
@@ -508,6 +617,10 @@ static void* jpeg_thread_fn(void*) {
                     }
                 }
             }
+        }
+        if (access("/tmp/openfw_siren", F_OK) == 0) {
+            unlink("/tmp/openfw_siren");
+            play_siren();
         }
         if (!g_snap_req) {
             usleep(50000);
@@ -659,6 +772,106 @@ static void deinit_imp() {
     IMP_ISP_Close();
 }
 
+static int init_audio() {
+    IMPAudioIOAttr attr;
+    memset(&attr, 0, sizeof(attr));
+    attr.samplerate = AUDIO_SAMPLE_RATE_8000;
+    attr.bitwidth = AUDIO_BIT_WIDTH_16;
+    attr.soundmode = AUDIO_SOUND_MODE_MONO;
+    attr.frmNum = 20;
+    attr.numPerFrm = 320;
+    attr.chnCnt = 1;
+    if (IMP_AI_SetPubAttr(0, &attr) != 0) return -1;
+    if (IMP_AI_Enable(0) != 0) return -1;
+    IMPAudioIChnParam chnParam;
+    memset(&chnParam, 0, sizeof(chnParam));
+    chnParam.usrFrmDepth = 20;
+    if (IMP_AI_SetChnParam(0, 0, &chnParam) != 0) return -1;
+    if (IMP_AI_EnableChn(0, 0) != 0) return -1;
+    IMP_AI_SetVol(0, 0, 75);
+    IMP_AI_SetGain(0, 0, 25);
+    return 0;
+}
+
+static void deinit_audio() {
+    if (!g_audio_ok) return;
+    IMP_AI_DisableChn(0, 0);
+    IMP_AI_Disable(0);
+    g_audio_ok = false;
+}
+
+static void* audio_thread_fn(void*) {
+    std::vector<uint8_t> alaw_buf;
+    while (g_running && g_audio_ok) {
+        if (IMP_AI_PollingFrame(0, 0, 500) != 0) continue;
+        IMPAudioFrame frm;
+        memset(&frm, 0, sizeof(frm));
+        if (IMP_AI_GetFrame(0, 0, &frm, BLOCK) != 0) continue;
+
+        int samples = frm.len / 2;
+        if (samples > 0 && frm.virAddr) {
+            alaw_buf.resize((size_t)samples);
+            const int16_t* pcm = (const int16_t*)frm.virAddr;
+            for (int i = 0; i < samples; ++i) {
+                alaw_buf[i] = linear2alaw(pcm[i]);
+            }
+            struct timeval now;
+            gettimeofday(&now, nullptr);
+            NaluPacket apkt;
+            apkt.data = alaw_buf;
+            apkt.pts = now;
+
+            pthread_mutex_lock(&g_aq_mutex);
+            PcmaLiveSource* target = g_active_audio_source;
+            if (target) {
+                if (g_audio_queue.size() > 30) g_audio_queue.pop_front();
+                g_audio_queue.push_back(std::move(apkt));
+            }
+            pthread_mutex_unlock(&g_aq_mutex);
+
+            if (target && g_scheduler && g_audio_trigger_id) {
+                g_scheduler->triggerEvent(g_audio_trigger_id, target);
+            }
+        }
+        IMP_AI_ReleaseFrame(0, 0, &frm);
+    }
+    return nullptr;
+}
+
+static void play_siren() {
+    IMPAudioIOAttr attr;
+    memset(&attr, 0, sizeof(attr));
+    attr.samplerate = AUDIO_SAMPLE_RATE_8000;
+    attr.bitwidth = AUDIO_BIT_WIDTH_16;
+    attr.soundmode = AUDIO_SOUND_MODE_MONO;
+    attr.frmNum = 20;
+    attr.numPerFrm = 320;
+    attr.chnCnt = 1;
+    if (IMP_AO_SetPubAttr(0, &attr) != 0) return;
+    if (IMP_AO_Enable(0) != 0) return;
+    if (IMP_AO_EnableChn(0, 0) != 0) { IMP_AO_Disable(0); return; }
+    IMP_AO_SetVol(0, 0, 85);
+
+    int16_t buf[320];
+    for (int f = 0; f < 50; ++f) {
+        double freq = ((f / 5) % 2 == 0) ? 880.0 : 1320.0;
+        for (int i = 0; i < 320; ++i) {
+            double t = (double)(f * 320 + i) / 8000.0;
+            buf[i] = (int16_t)(16000.0 * sin(2.0 * 3.14159265 * freq * t));
+        }
+        IMPAudioFrame frm;
+        memset(&frm, 0, sizeof(frm));
+        frm.bitwidth = AUDIO_BIT_WIDTH_16;
+        frm.soundmode = AUDIO_SOUND_MODE_MONO;
+        frm.virAddr = (uint32_t*)buf;
+        frm.len = sizeof(buf);
+        IMP_AO_SendFrame(0, 0, &frm, BLOCK);
+    }
+    usleep(120000);
+    IMP_AO_DisableChn(0, 0);
+    IMP_AO_Disable(0);
+}
+
 int main(int argc, char** argv) {
     load_config("/tmp/sd/openfw.conf");
     int opt;
@@ -685,20 +898,32 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (init_audio() == 0) {
+        g_audio_ok = true;
+        printf("[openfw_rtsp] Audio AI enabled (PCMA 8000Hz mono).\n");
+    } else {
+        fprintf(stderr, "[openfw_rtsp] Audio AI init failed (video-only mode).\n");
+    }
+
     OutPacketBuffer::maxSize = 300000;
     g_scheduler = BasicTaskScheduler::createNew();
     UsageEnvironment* env = BasicUsageEnvironment::createNew(*g_scheduler);
     g_trigger_id = g_scheduler->createEventTrigger(H264LiveSource::deliverFrame0);
+    g_audio_trigger_id = g_scheduler->createEventTrigger(PcmaLiveSource::deliverFrame0);
 
     RTSPServer* rtspServer = RTSPServer::createNew(*env, g_port);
     if (!rtspServer) {
         fprintf(stderr, "[openfw_rtsp] Failed to bind RTSP port %d: %s\n", g_port, env->getResultMsg());
+        deinit_audio();
         deinit_imp();
         return 1;
     }
 
     ServerMediaSession* sms = ServerMediaSession::createNew(*env, "ch0", "ch0", "OpenFW MC200 Live");
     sms->addSubsession(H264LiveSubsession::createNew(*env, True));
+    if (g_audio_ok) {
+        sms->addSubsession(PcmaLiveSubsession::createNew(*env, True));
+    }
     rtspServer->addServerMediaSession(sms);
 
     char* url = rtspServer->rtspURL(sms);
@@ -706,18 +931,21 @@ int main(int argc, char** argv) {
     fflush(stdout);
     delete[] url;
 
-    pthread_t enc_tid, jpg_tid;
+    pthread_t enc_tid, jpg_tid, aud_tid;
     pthread_create(&enc_tid, nullptr, encoder_thread_fn, nullptr);
     pthread_create(&jpg_tid, nullptr, jpeg_thread_fn, nullptr);
+    if (g_audio_ok) pthread_create(&aud_tid, nullptr, audio_thread_fn, nullptr);
 
     g_scheduler->doEventLoop(&g_watch_loop);
 
     g_running = false;
     pthread_join(enc_tid, nullptr);
     pthread_join(jpg_tid, nullptr);
+    if (g_audio_ok) pthread_join(aud_tid, nullptr);
     Medium::close(rtspServer);
     env->reclaim();
     delete g_scheduler;
+    deinit_audio();
     deinit_imp();
     printf("[openfw_rtsp] Clean exit.\n");
     return 0;
