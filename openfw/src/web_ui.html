@@ -1,0 +1,1121 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mercusys MC200 — OpenFW | Konsola NVR</title>
+  <style>
+    :root {
+      --bg-root: #0b0e14;
+      --bg-panel: #121721;
+      --bg-elevated: #19202e;
+      --bg-input: #0e131c;
+      --border: #242e42;
+      --border-strong: #32405c;
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #06b6d4;
+      --accent-hover: #22d3ee;
+      --accent-dim: rgba(6, 182, 212, 0.14);
+      --success: #10b981;
+      --success-dim: rgba(16, 185, 129, 0.15);
+      --warning: #f59e0b;
+      --warning-dim: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-dim: rgba(239, 68, 68, 0.18);
+      --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Consolas, monospace;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-root);
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Telemetry Bar */
+    .topbar {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-dim);
+      border: 1px solid rgba(6, 182, 212, 0.35);
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .telemetry-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .stat-label {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .stat-val {
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+
+    .stat-val.accent { color: var(--accent); }
+    .stat-val.success { color: var(--success); }
+    .stat-val.warning { color: var(--warning); }
+
+    .rtsp-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-input);
+      border: 1px solid var(--border-strong);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 0.15s, background-color 0.15s;
+    }
+
+    .rtsp-btn:hover {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
+    /* Main Workspace Grid */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 390px;
+      gap: 12px;
+      padding: 12px 16px 16px;
+      align-items: start;
+    }
+
+    /* Left Video Stage Column */
+    .stage-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .video-frame-wrap {
+      background: #06080c;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      position: relative;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+    }
+
+    .video-canvas {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 48%, #131b29 0%, #07090e 75%);
+      transition: transform 0.15s ease-out, filter 0.25s ease;
+      transform-origin: center center;
+    }
+
+    .video-canvas.night-bw {
+      filter: grayscale(1) contrast(1.15);
+    }
+
+    .video-canvas.preview-off {
+      opacity: 0.22;
+    }
+
+    .grid-overlay {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+      background-size: 64px 64px;
+      pointer-events: none;
+    }
+
+    .reticle {
+      width: 120px;
+      height: 120px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
+    .reticle::before, .reticle::after {
+      content: '';
+      position: absolute;
+      background: rgba(6, 182, 212, 0.35);
+    }
+
+    .reticle::before { width: 1px; height: 24px; top: -12px; }
+    .reticle::after { height: 1px; width: 24px; left: -12px; }
+
+    .snap-label {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: rgba(11, 14, 20, 0.8);
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+
+    .hud-top {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    .hud-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: var(--radius-sm);
+      background: rgba(11, 14, 20, 0.82);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+
+    .live-dot.off {
+      background: var(--text-muted);
+    }
+
+    .paused-banner {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    .paused-pill {
+      padding: 8px 16px;
+      border-radius: var(--radius-md);
+      background: rgba(11, 14, 20, 0.92);
+      border: 1px solid var(--border-strong);
+      font-weight: 600;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+    }
+
+    /* Docked Action & Zoom Bar below Video */
+    .stage-controls {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .quick-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      border-color: var(--text-muted);
+      background: #212a3d;
+    }
+
+    .btn.active {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .btn.active-success {
+      background: var(--success-dim);
+      border-color: var(--success);
+      color: var(--success);
+    }
+
+    .btn.siren-on {
+      background: var(--danger-dim);
+      border-color: var(--danger);
+      color: #fca5a5;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #041218;
+      font-weight: 700;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .zoom-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-left: 12px;
+      border-left: 1px solid var(--border);
+    }
+
+    .zoom-readout {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      min-width: 78px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: var(--bg-input);
+      height: 5px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--accent);
+      border: 2px solid var(--bg-panel);
+      cursor: pointer;
+    }
+
+    /* Right Docked Rail */
+    .rail-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .card-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: var(--text-primary);
+    }
+
+    .card-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* PTZ Pad */
+    .ptz-body {
+      padding: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .ptz-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 52px);
+      grid-template-rows: repeat(3, 42px);
+      gap: 6px;
+    }
+
+    .ptz-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.12s, border-color 0.12s, transform 0.08s;
+    }
+
+    .ptz-btn:hover {
+      background: #232d42;
+      border-color: var(--accent);
+    }
+
+    .ptz-btn:active {
+      transform: scale(0.96);
+    }
+
+    .ptz-center {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .ptz-center:hover {
+      background: var(--accent);
+      color: #041218;
+    }
+
+    .ptz-info {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .ptz-coord {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-primary);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Tabbed Settings Rail */
+    .tabs-nav {
+      display: grid;
+      grid-template-columns: 1.28fr 1fr;
+      background: var(--bg-input);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tab-btn {
+      padding: 10px 8px;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+    }
+
+    .tab-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: var(--bg-panel);
+    }
+
+    .tab-panel {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .control-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .control-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .control-label {
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .control-val {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sliders-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 12px;
+    }
+
+    .toggles-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .toggle-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .toggle-chip input {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    .fields-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 10px;
+    }
+
+    .field-full {
+      grid-column: 1 / -1;
+    }
+
+    label.field-label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+
+    select, input[type="text"], input[type="number"], input[type="password"] {
+      width: 100%;
+      padding: 6px 9px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      outline: none;
+    }
+
+    select:focus, input:focus {
+      border-color: var(--accent);
+    }
+
+    .panel-footer {
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .save-status {
+      font-size: 11.5px;
+      color: var(--success);
+      font-weight: 500;
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+
+    .save-status.visible {
+      opacity: 1;
+    }
+
+    @media (max-width: 1120px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+      .zoom-bar {
+        border-left: none;
+        padding-left: 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. Top Status Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+            <circle cx="12" cy="13" r="3"/>
+          </svg>
+        </div>
+        <span class="brand-title">Mercusys MC200 — OpenFW</span>
+      </div>
+
+      <div class="telemetry-strip">
+        <div class="stat-pill"><span class="stat-label">Uptime:</span><span class="stat-val" id="uptime-val">--</span></div>
+        <div class="stat-pill"><span class="stat-label">Wolny RAM:</span><span class="stat-val accent" id="ram-val">--</span></div>
+        <div class="stat-pill"><span class="stat-label">Wolne SD:</span><span class="stat-val" id="sd-val">--</span></div>
+        <div class="stat-pill"><span class="stat-label">Tryb:</span><span class="stat-val success" id="topbar-mode">--</span></div>
+        <div class="stat-pill"><span class="stat-label">IR LED:</span><span class="stat-val warning" id="topbar-ir">--</span></div>
+        <div class="stat-pill"><span class="stat-label">EV:</span><span class="stat-val" id="ev-val">--</span></div>
+        <button class="rtsp-btn" type="button" id="copy-rtsp" title="Kopiuj adres RTSP">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span id="rtsp-label">rtsp://camera/ch0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Console Workspace -->
+    <main class="workspace">
+      <!-- 2. Dominant Live Video Stage -->
+      <section class="stage-col" aria-label="Podgląd na żywo">
+        <div class="video-frame-wrap">
+          <div class="hud-top">
+            <div class="hud-badge">
+              <span class="live-dot" id="live-dot"></span>
+              <span id="hud-stream-label">CH0 • 1920×1080 • 25 fps</span>
+            </div>
+            <div class="hud-badge" id="hud-timestamp">2026-12-26 10:18:42</div>
+          </div>
+
+          <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
+            <img id="cam" src="/snap.jpg" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
+          </div>
+
+          <div class="paused-banner" id="paused-banner" hidden>
+            <div class="paused-pill">Podgląd wstrzymany (OFF)</div>
+          </div>
+        </div>
+
+        <!-- Quick Actions & Digital Zoom -->
+        <div class="stage-controls">
+          <div class="quick-actions">
+            <button type="button" class="btn" id="btn-refresh">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              Odśwież
+            </button>
+            <button type="button" class="btn active-success" id="btn-preview">Podgląd: ON</button>
+            <button type="button" class="btn active" id="btn-mode-auto" data-mode="Auto">Tryb: Auto</button>
+            <button type="button" class="btn" id="btn-mode-day" data-mode="Dzień">Dzień</button>
+            <button type="button" class="btn" id="btn-mode-night" data-mode="Noc B&amp;W">Noc B&amp;W</button>
+            <button type="button" class="btn" id="btn-siren">Syrena: OFF</button>
+          </div>
+
+          <div class="zoom-bar">
+            <span class="zoom-readout" id="zoom-label">Zoom: 1.0x</span>
+            <input type="range" id="zoom-slider" min="1" max="9" step="0.1" value="1" aria-label="Zoom cyfrowy">
+            <button type="button" class="btn" id="btn-zoom-reset">Reset 1x</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Docked PTZ & Settings Rail -->
+      <aside class="rail-col">
+        <!-- 3. PTZ Control Pad -->
+        <section class="card" aria-label="Sterowanie PTZ">
+          <div class="card-header">
+            <h2 class="card-title">Sterowanie PTZ</h2>
+            <span class="card-meta" id="ptz-readout">PAN 0° / TILT 0°</span>
+          </div>
+          <div class="ptz-body">
+            <div class="ptz-grid">
+              <div></div>
+              <button type="button" class="ptz-btn" data-ptz="Góra">▲<span>Góra</span></button>
+              <div></div>
+              <button type="button" class="ptz-btn" data-ptz="Lewo">◀<span>Lewo</span></button>
+              <button type="button" class="ptz-btn ptz-center" data-ptz="Center">Center</button>
+              <button type="button" class="ptz-btn" data-ptz="Prawo">▶<span>Prawo</span></button>
+              <div></div>
+              <button type="button" class="ptz-btn" data-ptz="Dół">▼<span>Dół</span></button>
+              <div></div>
+            </div>
+            <div class="ptz-info">
+              <span>Krok obrotu: 10°</span>
+              <div class="ptz-coord" id="ptz-last-action">Pozycja: Domyślna</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4 & 5. Tabbed Settings -->
+        <section class="card" aria-label="Konfiguracja kamery">
+          <div class="tabs-nav" role="tablist">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="cam">Ustawienia kamery i audio</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="r2">SD i Cloudflare R2</button>
+          </div>
+
+          <!-- Tab 1: Ustawienia kamery i audio -->
+          <div class="tab-panel" id="panel-cam">
+            <div class="sliders-grid">
+              <div class="control-row">
+                <div class="control-header"><span class="control-label">Jasność</span><span class="control-val" id="val-bright">128</span></div>
+                <input type="range" id="brightness" min="0" max="255" value="128" data-bind="val-bright">
+              </div>
+              <div class="control-row">
+                <div class="control-header"><span class="control-label">Kontrast</span><span class="control-val" id="val-contrast">128</span></div>
+                <input type="range" id="contrast" min="0" max="255" value="128" data-bind="val-contrast">
+              </div>
+              <div class="control-row">
+                <div class="control-header"><span class="control-label">Nasycenie</span><span class="control-val" id="val-sat">128</span></div>
+                <input type="range" id="saturation" min="0" max="255" value="128" data-bind="val-sat">
+              </div>
+              <div class="control-row">
+                <div class="control-header"><span class="control-label">Ostrość</span><span class="control-val" id="val-sharp">128</span></div>
+                <input type="range" id="sharpness" min="0" max="255" value="128" data-bind="val-sharp">
+              </div>
+            </div>
+
+            <div class="toggles-row">
+              <label class="toggle-chip"><span>Odbicie H</span><input type="checkbox" id="hflip"></label>
+              <label class="toggle-chip"><span>Obrót V</span><input type="checkbox" id="vflip"></label>
+            </div>
+
+            <div class="fields-grid">
+              <div>
+                <label class="field-label" for="night_mode">Dzień / Noc</label>
+                <select id="night_mode">
+                  <option value="2" selected>Auto</option>
+                  <option value="0">Dzień</option>
+                  <option value="1">Noc</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="ir_led_mode">IR LED</label>
+                <select id="ir_led_mode">
+                  <option value="2" selected>Auto</option>
+                  <option value="1">Włączone</option>
+                  <option value="0">Wyłączone</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="mic_enable">Mikrofon</label>
+                <select id="mic_enable">
+                  <option value="1" selected>Włączony</option>
+                  <option value="0">Wyłączony</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="siren_type">Dźwięk syreny</label>
+                <select id="siren_type">
+                  <option value="0" selected>Oryginalna</option>
+                  <option value="1">Red Alert</option>
+                  <option value="2">Emergency</option>
+                  <option value="3">Alarm ruchu</option>
+                  <option value="4">Dwutonowa</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="sliders-grid">
+              <div class="control-row">
+                <div class="control-header"><span class="control-label">Czułość mikrofonu</span><span class="control-val" id="val-mic">75</span></div>
+                <input type="range" id="mic_vol" min="0" max="100" value="75" data-bind="val-mic">
+              </div>
+              <div class="control-row">
+                <div class="control-header"><span class="control-label">Moc głośnika</span><span class="control-val" id="val-spk">85</span></div>
+                <input type="range" id="spk_vol" min="0" max="100" value="85" data-bind="val-spk">
+              </div>
+            </div>
+
+            <div class="panel-footer">
+              <span class="save-status" id="status-cam">Zapisano i zastosowano</span>
+              <button type="button" class="btn btn-primary" data-save="status-cam">Zapisz i zastosuj</button>
+            </div>
+          </div>
+
+          <!-- Tab 2: SD i Cloudflare R2 -->
+          <div class="tab-panel" id="panel-r2" hidden>
+            <div class="toggles-row">
+              <label class="toggle-chip"><span>Zapis SD</span><input type="checkbox" id="sd_rec_enable" checked></label>
+              <label class="toggle-chip"><span>R2 włączony</span><input type="checkbox" id="r2_enable"></label>
+            </div>
+
+            <div class="fields-grid">
+              <div>
+                <label class="field-label" for="sd_seg_sec">Segment SD (sek)</label>
+                <input type="number" id="sd_seg_sec" value="60" min="10" max="600">
+              </div>
+              <div>
+                <label class="field-label" for="r2_snap_interval_sec">R2 Snapshot (sek)</label>
+                <input type="number" id="r2_snap_interval_sec" value="60" min="10" max="3600">
+              </div>
+              <div class="field-full">
+                <label class="field-label" for="r2_endpoint">R2 Endpoint</label>
+                <input type="text" id="r2_endpoint" placeholder="https://xxx.r2.cloudflarestorage.com">
+              </div>
+              <div class="field-full">
+                <label class="field-label" for="r2_bucket">R2 Bucket</label>
+                <input type="text" id="r2_bucket" placeholder="nazwa-bucketa">
+              </div>
+              <div>
+                <label class="field-label" for="r2_access_key">R2 Access Key</label>
+                <input type="text" id="r2_access_key">
+              </div>
+              <div>
+                <label class="field-label" for="r2_secret_key">R2 Secret Key</label>
+                <input type="password" id="r2_secret_key">
+              </div>
+            </div>
+
+            <div class="panel-footer">
+              <span class="save-status" id="status-r2">Zapisano i zastosowano</span>
+              <button type="button" class="btn btn-primary" data-save="status-r2">Zapisz i zastosuj</button>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const videoCanvas = document.getElementById('video-canvas');
+      const camImg = document.getElementById('cam');
+      const zoomSlider = document.getElementById('zoom-slider');
+      const zoomLabel = document.getElementById('zoom-label');
+      const btnZoomReset = document.getElementById('btn-zoom-reset');
+      const btnPreview = document.getElementById('btn-preview');
+      const pausedBanner = document.getElementById('paused-banner');
+      const liveDot = document.getElementById('live-dot');
+      const btnSiren = document.getElementById('btn-siren');
+      const btnRefresh = document.getElementById('btn-refresh');
+      const hudTimestamp = document.getElementById('hud-timestamp');
+      const topbarMode = document.getElementById('topbar-mode');
+      const rtspUrl = 'rtsp://' + location.hostname + '/ch0';
+      document.getElementById('rtsp-label').textContent = rtspUrl;
+
+      const KEYS = ['brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
+                    'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
+                    'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
+                    'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
+
+      // Digital Zoom + Drag-to-Pan
+      let zm = 1, px = 0, py = 0, drag = false, sx = 0, sy = 0;
+      function applyZoom(val) {
+        zm = Math.max(1, Math.min(9, parseFloat(val) || 1));
+        if (zm <= 1) { zm = 1; px = 0; py = 0; }
+        const mx = (videoCanvas.clientWidth * (zm - 1)) / 2;
+        const my = (videoCanvas.clientHeight * (zm - 1)) / 2;
+        px = Math.max(-mx, Math.min(mx, px));
+        py = Math.max(-my, Math.min(my, py));
+        zoomLabel.textContent = 'Zoom: ' + zm.toFixed(1) + 'x';
+        zoomSlider.value = String(zm);
+        camImg.style.transform = 'translate(' + px + 'px,' + py + 'px) scale(' + zm + ')';
+      }
+      zoomSlider.addEventListener('input', function () { applyZoom(this.value); });
+      btnZoomReset.addEventListener('click', function () { px = 0; py = 0; applyZoom(1); });
+      videoCanvas.addEventListener('wheel', function (e) { e.preventDefault(); applyZoom(zm + (e.deltaY < 0 ? 0.5 : -0.5)); }, { passive: false });
+      videoCanvas.addEventListener('pointerdown', function (e) {
+        if (zm <= 1) return;
+        drag = true; sx = e.clientX - px; sy = e.clientY - py;
+        videoCanvas.style.cursor = 'grabbing';
+        videoCanvas.setPointerCapture(e.pointerId);
+      });
+      videoCanvas.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        px = e.clientX - sx; py = e.clientY - sy; applyZoom(zm);
+      });
+      videoCanvas.addEventListener('pointerup', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
+      videoCanvas.addEventListener('pointercancel', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
+
+      // Live Snapshot Polling
+      let previewOn = true;
+      function snap() {
+        camImg.src = '/snap.jpg?t=' + Date.now();
+        hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      }
+      btnRefresh.addEventListener('click', snap);
+      btnPreview.addEventListener('click', function () {
+        previewOn = !previewOn;
+        this.textContent = previewOn ? 'Podgląd: ON' : 'Podgląd: OFF';
+        this.classList.toggle('active-success', previewOn);
+        liveDot.classList.toggle('off', !previewOn);
+        pausedBanner.hidden = previewOn;
+        if (previewOn) snap();
+      });
+      setInterval(function () { if (previewOn) snap(); }, 1200);
+
+      // Mode quick buttons
+      function updateModeBtns(modeVal) {
+        document.querySelectorAll('[data-mode]').forEach(function (b) {
+          const m = b.getAttribute('data-mode');
+          const active = (modeVal === '2' && m === 'Auto') || (modeVal === '0' && m === 'Dzień') || (modeVal === '1' && m === 'Noc B&W');
+          b.classList.toggle('active', active);
+        });
+      }
+      document.querySelectorAll('[data-mode]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const m = this.getAttribute('data-mode');
+          const val = (m === 'Auto') ? '2' : (m === 'Dzień' ? '0' : '1');
+          document.getElementById('night_mode').value = val;
+          updateModeBtns(val);
+          saveCfg('status-cam');
+          setTimeout(loadSt, 400);
+        });
+      });
+
+      // Siren Toggle
+      let sirenOn = false;
+      function updateSirenBtn() {
+        btnSiren.textContent = sirenOn ? 'Syrena: ON' : 'Syrena: OFF';
+        btnSiren.classList.toggle('siren-on', sirenOn);
+      }
+      btnSiren.addEventListener('click', function () {
+        fetch('/api/siren?on=' + (sirenOn ? 0 : 1)).then(r => r.json()).then(j => {
+          sirenOn = !!j.siren;
+          updateSirenBtn();
+        });
+      });
+
+      // PTZ Pad
+      const ptzLast = document.getElementById('ptz-last-action');
+      document.querySelectorAll('[data-ptz]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const dir = this.getAttribute('data-ptz');
+          ptzLast.textContent = dir === 'Center' ? 'Pozycja: Center' : 'Ruch: ' + dir;
+          if (dir === 'Center') fetch('/api/ptz?center=1');
+          else if (dir === 'Góra') fetch('/api/ptz?motor=1&dir=1');
+          else if (dir === 'Dół') fetch('/api/ptz?motor=1&dir=-1');
+          else if (dir === 'Lewo') fetch('/api/ptz?motor=0&dir=1');
+          else if (dir === 'Prawo') fetch('/api/ptz?motor=0&dir=-1');
+        });
+      });
+
+      // Tabs
+      const tabBtns = document.querySelectorAll('.tab-btn');
+      const panelCam = document.getElementById('panel-cam');
+      const panelR2 = document.getElementById('panel-r2');
+      tabBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          tabBtns.forEach(function (b) {
+            b.classList.remove('active');
+            b.setAttribute('aria-selected', 'false');
+          });
+          this.classList.add('active');
+          this.setAttribute('aria-selected', 'true');
+          const t = this.getAttribute('data-tab');
+          panelCam.hidden = t !== 'cam';
+          panelR2.hidden = t !== 'r2';
+        });
+      });
+
+      // Sliders value binding
+      document.querySelectorAll('input[data-bind]').forEach(function (inp) {
+        const target = document.getElementById(inp.getAttribute('data-bind'));
+        inp.addEventListener('input', function () { target.textContent = this.value; });
+      });
+
+      // Config load/save
+      function loadCfg() {
+        fetch('/api/config').then(r => r.json()).then(c => {
+          KEYS.forEach(function (k) {
+            const el = document.getElementById(k);
+            if (!el || c[k] === undefined) return;
+            if (el.type === 'checkbox') el.checked = (String(c[k]) === '1');
+            else el.value = c[k];
+            const bind = el.getAttribute('data-bind');
+            if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
+          });
+          updateModeBtns(String(c.night_mode || '2'));
+        });
+      }
+
+      function saveCfg(statusId) {
+        const p = new URLSearchParams();
+        KEYS.forEach(function (k) {
+          const el = document.getElementById(k);
+          if (!el) return;
+          p.set(k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
+        });
+        fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
+          const el = document.getElementById(statusId || 'status-cam');
+          if (el) {
+            el.textContent = j.ok ? 'Zapisano i zastosowano' : 'Błąd zapisu';
+            el.classList.add('visible');
+            setTimeout(function () { el.classList.remove('visible'); }, 2200);
+          }
+          updateModeBtns(document.getElementById('night_mode').value);
+        });
+      }
+
+      document.querySelectorAll('[data-save]').forEach(function (btn) {
+        btn.addEventListener('click', function () { saveCfg(this.getAttribute('data-save')); });
+      });
+
+      function loadSt() {
+        fetch('/api/status').then(r => r.json()).then(j => {
+          document.getElementById('uptime-val').textContent = j.uptime + 's';
+          document.getElementById('ram-val').textContent = j.mem_free_kb + '/' + j.mem_total_kb + ' KB';
+          document.getElementById('sd-val').textContent = j.sd_free_mb + ' MB';
+          topbarMode.textContent = j.night ? 'Noc' : 'Dzień';
+          document.getElementById('topbar-ir').textContent = j.ir_led ? 'ON' : 'OFF';
+          document.getElementById('ev-val').textContent = String(j.ev);
+          sirenOn = !!j.siren;
+          updateSirenBtn();
+        });
+      }
+
+      // Copy RTSP
+      document.getElementById('copy-rtsp').addEventListener('click', function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(rtspUrl).catch(function () {});
+        }
+        const span = document.getElementById('rtsp-label');
+        span.textContent = 'Skopiowano!';
+        setTimeout(function () { span.textContent = rtspUrl; }, 1400);
+      });
+
+      loadSt();
+      loadCfg();
+      setInterval(loadSt, 5000);
+    })();
+  </script>
+</body>
+</html>
