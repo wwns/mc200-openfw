@@ -62,6 +62,9 @@ static uint32_t g_night_ev_off = 60000;
 static int g_effective_night = 0;
 static int g_effective_ir_led = 0;
 static int g_mic_enable = 1;
+static int g_mic_vol = 75;
+static int g_spk_vol = 85;
+static int g_siren_type = 0; // 0=Siren.g711, 1=Red_Alert.g711, 2=Emergency.g711, 3=motion_deteck_alarm.g711, 4=DualTone
 static int g_sd_rec_enable = 1;
 static int g_sd_seg_sec = 60;
 static int g_sd_keep_free_mb = 500;
@@ -95,12 +98,18 @@ static void load_config(const char* path) {
         else if (strcmp(k, "night_ev_on") == 0) g_night_ev_on = (uint32_t)strtoul(v, nullptr, 10);
         else if (strcmp(k, "night_ev_off") == 0) g_night_ev_off = (uint32_t)strtoul(v, nullptr, 10);
         else if (strcmp(k, "mic_enable") == 0) g_mic_enable = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "mic_vol") == 0) g_mic_vol = atoi(v);
+        else if (strcmp(k, "spk_vol") == 0) g_spk_vol = atoi(v);
+        else if (strcmp(k, "siren_type") == 0) g_siren_type = atoi(v);
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
         else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
         else if (strcmp(k, "sd_keep_free_mb") == 0) g_sd_keep_free_mb = atoi(v);
     }
     fclose(f);
     if (g_fps < 5 || g_fps > 30) g_fps = 25;
+    if (g_mic_vol < 0) g_mic_vol = 0; if (g_mic_vol > 100) g_mic_vol = 100;
+    if (g_spk_vol < 0) g_spk_vol = 0; if (g_spk_vol > 100) g_spk_vol = 100;
+    if (g_siren_type < 0 || g_siren_type > 4) g_siren_type = 0;
     if (g_sd_seg_sec < 10) g_sd_seg_sec = 60;
     if (g_sd_keep_free_mb < 100) g_sd_keep_free_mb = 500;
 }
@@ -203,6 +212,16 @@ static uint8_t linear2alaw(int16_t pcm_val) {
     if (seg < 2) aval |= (uint8_t)((pcm >> 4) & 0x0F);
     else aval |= (uint8_t)((pcm >> (seg + 3)) & 0x0F);
     return (uint8_t)(aval ^ mask);
+}
+
+static int16_t alaw2linear(uint8_t a_val) {
+    a_val ^= 0x55;
+    int t = (a_val & 0x0F) << 4;
+    int seg = (a_val & 0x70) >> 4;
+    if (seg == 0) t += 8;
+    else if (seg == 1) t += 0x108;
+    else { t += 0x108; t <<= (seg - 1); }
+    return (a_val & 0x80) ? (int16_t)t : (int16_t)(-t);
 }
 
 static void sig_handler(int) {
@@ -577,9 +596,12 @@ static void* jpeg_thread_fn(void*) {
                 apply_night_hw(g_effective_night, compute_ir_led(g_effective_night), last_ev);
             }
             apply_isp_settings();
-            if (g_audio_ok) IMP_AI_SetVolMute(0, 0, g_mic_enable ? 0 : 1);
-            printf("[openfw_rtsp] Config reloaded (night_mode=%d, ir_led_mode=%d, mic=%d, eff_night=%d, eff_ir=%d, bri=%d, sd_rec=%d)\n",
-                   g_night_mode, g_ir_led_mode, g_mic_enable, g_effective_night, g_effective_ir_led, g_brightness, g_sd_rec_enable);
+            if (g_audio_ok) {
+                IMP_AI_SetVol(0, 0, g_mic_vol);
+                IMP_AI_SetVolMute(0, 0, g_mic_enable ? 0 : 1);
+            }
+            printf("[openfw_rtsp] Config reloaded (night_mode=%d, ir_led_mode=%d, mic=%d, mic_vol=%d, spk_vol=%d, siren_type=%d, bri=%d, sd_rec=%d)\n",
+                   g_night_mode, g_ir_led_mode, g_mic_enable, g_mic_vol, g_spk_vol, g_siren_type, g_brightness, g_sd_rec_enable);
             fflush(stdout);
         }
 
@@ -791,7 +813,7 @@ static int init_audio() {
     chnParam.usrFrmDepth = 20;
     if (IMP_AI_SetChnParam(0, 0, &chnParam) != 0) return -1;
     if (IMP_AI_EnableChn(0, 0) != 0) return -1;
-    IMP_AI_SetVol(0, 0, 75);
+    IMP_AI_SetVol(0, 0, g_mic_vol);
     IMP_AI_SetGain(0, 0, 25);
     IMP_AI_SetVolMute(0, 0, g_mic_enable ? 0 : 1);
     return 0;
@@ -864,14 +886,44 @@ static void* siren_thread_fn(void*) {
         if (IMP_AO_SetPubAttr(0, &attr) != 0) { usleep(200000); continue; }
         if (IMP_AO_Enable(0) != 0) { usleep(200000); continue; }
         if (IMP_AO_EnableChn(0, 0) != 0) { IMP_AO_Disable(0); usleep(200000); continue; }
-        IMP_AO_SetVol(0, 0, 85);
+        int last_vol = -1;
+
+        static const char* const g711_paths[4] = {
+            "/sp_rom/lib/audio/Siren.g711",
+            "/sp_rom/lib/audio/Red_Alert.g711",
+            "/sp_rom/lib/audio/Emergency.g711",
+            "/sp_rom/lib/audio/motion_deteck_alarm.g711",
+        };
+        int cur_type = g_siren_type;
+        FILE* af = (cur_type >= 0 && cur_type < 4) ? fopen(g711_paths[cur_type], "rb") : nullptr;
 
         int f = 0;
         while (g_running && access("/tmp/openfw_siren_on", F_OK) == 0) {
-            double freq = ((f / 5) % 2 == 0) ? 880.0 : 1320.0;
-            for (int i = 0; i < 320; ++i) {
-                double t = (double)((f % 10) * 320 + i) / 8000.0;
-                buf[i] = (int16_t)(18000.0 * sin(2.0 * 3.14159265 * freq * t));
+            if (g_spk_vol != last_vol) {
+                last_vol = g_spk_vol;
+                IMP_AO_SetVol(0, 0, last_vol);
+            }
+            if (g_siren_type != cur_type) {
+                if (af) { fclose(af); af = nullptr; }
+                cur_type = g_siren_type;
+                if (cur_type >= 0 && cur_type < 4) af = fopen(g711_paths[cur_type], "rb");
+            }
+            if (af) {
+                uint8_t abuf[320];
+                size_t nr = fread(abuf, 1, sizeof(abuf), af);
+                if (nr < sizeof(abuf)) {
+                    rewind(af);
+                    if (nr == 0) nr = fread(abuf, 1, sizeof(abuf), af);
+                }
+                for (size_t i = 0; i < nr; ++i) buf[i] = alaw2linear(abuf[i]);
+                for (size_t i = nr; i < 320; ++i) buf[i] = 0;
+            } else {
+                double freq = ((f / 5) % 2 == 0) ? 880.0 : 1320.0;
+                for (int i = 0; i < 320; ++i) {
+                    double t = (double)((f % 10) * 320 + i) / 8000.0;
+                    buf[i] = (int16_t)(18000.0 * sin(2.0 * 3.14159265 * freq * t));
+                }
+                ++f;
             }
             IMPAudioFrame frm;
             memset(&frm, 0, sizeof(frm));
@@ -880,8 +932,8 @@ static void* siren_thread_fn(void*) {
             frm.virAddr = (uint32_t*)buf;
             frm.len = sizeof(buf);
             IMP_AO_SendFrame(0, 0, &frm, BLOCK);
-            ++f;
         }
+        if (af) fclose(af);
         usleep(120000);
         IMP_AO_DisableChn(0, 0);
         IMP_AO_Disable(0);
