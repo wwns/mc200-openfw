@@ -35,6 +35,7 @@ static const char INDEX_HTML[] =
 "button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:8px 13px;cursor:pointer;font-weight:600;}"
 "button:hover{background:#1d4ed8;} button.sec{background:#374151;} button.sec:hover{background:#4b5563;}"
 "button.ok{background:#16a34a;} button.ok:hover{background:#15803d;}"
+"button.warn{background:#dc2626;} button.warn:hover{background:#b91c1c;}"
 ".ptz{display:grid;grid-template-columns:repeat(3,64px);gap:6px;justify-content:center;}"
 ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px;}"
 "label{display:flex;flex-direction:column;font-size:13px;color:#d1d5db;gap:4px;}"
@@ -48,7 +49,7 @@ static const char INDEX_HTML[] =
 "<button class='sec' onclick='setNight(2)'>Tryb: Auto</button>"
 "<button class='sec' onclick='setNight(0)'>Dzien</button>"
 "<button class='sec' onclick='setNight(1)'>Noc B&W</button>"
-"<button class='sec' onclick='siren()'>Syrena (2s)</button></div>"
+"<button class='sec' id='sirenBtn' onclick='toggleSiren()'>Syrena: OFF</button></div>"
 "<div class='row'><span class='muted' id='zoomLbl'>Zoom: 1.0x</span>"
 "<input id='zoomRng' type='range' min='1' max='9' step='0.5' value='1' oninput='setZoom(this.value)' style='flex:1;min-width:140px;max-width:280px;'>"
 "<button class='sec' onclick='resetZoom()'>Reset 1x</button></div></div>"
@@ -83,7 +84,7 @@ static const char INDEX_HTML[] =
 "<label>R2 Snapshot (sek)<input id='r2_snap_interval_sec' type='number' min='10' max='3600'></label>"
 "</div><div class='row'><button onclick='saveCfg()'>Zapisz i zastosuj</button></div></div>"
 "</div><script>"
-"let auto=true,zm=1,px=0,py=0,drag=false,sx=0,sy=0;"
+"let auto=true,sirenOn=false,zm=1,px=0,py=0,drag=false,sx=0,sy=0;"
 "const camEl=document.getElementById('cam'),viewEl=document.getElementById('view');"
 "function applyZoom(){if(zm<=1){zm=1;px=0;py=0;}const mx=(viewEl.clientWidth*(zm-1))/2,my=(viewEl.clientHeight*(zm-1))/2;"
 "px=Math.max(-mx,Math.min(mx,px));py=Math.max(-my,Math.min(my,py));"
@@ -105,8 +106,10 @@ static const char INDEX_HTML[] =
 "function ptzStop(){fetch('/api/ptz?stop=1');}"
 "function ptzCenter(){fetch('/api/ptz?center=1');}"
 "function setNight(m){document.getElementById('night_mode').value=String(m);saveCfg();setTimeout(loadSt,400);}"
-"function siren(){fetch('/api/siren');}"
+"function updateSirenBtn(){const b=document.getElementById('sirenBtn');b.innerText='Syrena: '+(sirenOn?'ON':'OFF');b.className=sirenOn?'warn':'sec';}"
+"function toggleSiren(){fetch('/api/siren?on='+(sirenOn?0:1)).then(r=>r.json()).then(j=>{sirenOn=!!j.siren;updateSirenBtn();});}"
 "function loadSt(){fetch('/api/status').then(r=>r.json()).then(j=>{"
+"sirenOn=!!j.siren;updateSirenBtn();"
 "document.getElementById('st').innerHTML='Uptime: '+j.uptime+'s | RAM: '+j.mem_free_kb+'/'+j.mem_total_kb+' KB | SD: '+j.sd_free_mb+' MB | Tryb: '+(j.night?'Noc':'Dzien')+' | IR LED: '+(j.ir_led?'ON':'OFF')+' (EV '+j.ev+') | RTSP: <code>rtsp://'+location.hostname+'/ch0</code>';});}"
 "function loadCfg(){fetch('/api/config').then(r=>r.json()).then(c=>{KEYS.forEach(k=>{if(c[k]!==undefined&&document.getElementById(k))document.getElementById(k).value=c[k];});});}"
 "function saveCfg(){const p=new URLSearchParams();KEYS.forEach(k=>{const el=document.getElementById(k);if(el)p.set(k,el.value);});"
@@ -342,9 +345,17 @@ static void handle_client(int cfd) {
         fflush(stderr);
         return;
     } else if (strcmp(path, "/api/siren") == 0) {
-        FILE *sf = fopen("/tmp/openfw_siren", "w");
-        if (sf) { fprintf(sf, "1\n"); fclose(sf); }
-        send_resp(cfd, "200 OK", "application/json", "{\"ok\":true}", 11);
+        int cur = (access("/tmp/openfw_siren_on", F_OK) == 0) ? 1 : 0;
+        int on = get_param_int(qs, "on", cur ? 0 : 1) ? 1 : 0;
+        if (on) {
+            FILE *sf = fopen("/tmp/openfw_siren_on", "w");
+            if (sf) { fprintf(sf, "1\n"); fclose(sf); }
+        } else {
+            unlink("/tmp/openfw_siren_on");
+        }
+        char out[48];
+        int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"siren\":%d}", on);
+        send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
     } else if (strcmp(path, "/api/ircut") == 0) {
         int mode = get_param_int(qs, "mode", 0) ? 1 : 0;
         FILE *nf = fopen("/tmp/openfw_night", "w");
@@ -379,10 +390,11 @@ static void handle_client(int cfd) {
             if (fscanf(nsf, "night=%d ir_led=%d ev=%u", &eff_night, &eff_ir, &ev_val) < 2) {}
             fclose(nsf);
         }
-        char out[224];
+        int siren_on = (access("/tmp/openfw_siren_on", F_OK) == 0) ? 1 : 0;
+        char out[240];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u}",
-                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val);
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d}",
+                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on);
         send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
     } else {
         send_resp(cfd, "404 Not Found", "text/plain", "not found", 9);

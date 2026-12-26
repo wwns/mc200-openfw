@@ -546,8 +546,6 @@ static void* encoder_thread_fn(void*) {
     return nullptr;
 }
 
-static void play_siren();
-
 static void* jpeg_thread_fn(void*) {
     int auto_tick = 0;
     int debounce_cnt = 0;
@@ -626,10 +624,6 @@ static void* jpeg_thread_fn(void*) {
                     }
                 }
             }
-        }
-        if (access("/tmp/openfw_siren", F_OK) == 0) {
-            unlink("/tmp/openfw_siren");
-            play_siren();
         }
         if (!g_snap_req) {
             usleep(50000);
@@ -852,38 +846,47 @@ static void* audio_thread_fn(void*) {
     return nullptr;
 }
 
-static void play_siren() {
-    IMPAudioIOAttr attr;
-    memset(&attr, 0, sizeof(attr));
-    attr.samplerate = AUDIO_SAMPLE_RATE_8000;
-    attr.bitwidth = AUDIO_BIT_WIDTH_16;
-    attr.soundmode = AUDIO_SOUND_MODE_MONO;
-    attr.frmNum = 20;
-    attr.numPerFrm = 320;
-    attr.chnCnt = 1;
-    if (IMP_AO_SetPubAttr(0, &attr) != 0) return;
-    if (IMP_AO_Enable(0) != 0) return;
-    if (IMP_AO_EnableChn(0, 0) != 0) { IMP_AO_Disable(0); return; }
-    IMP_AO_SetVol(0, 0, 85);
-
+static void* siren_thread_fn(void*) {
     int16_t buf[320];
-    for (int f = 0; f < 50; ++f) {
-        double freq = ((f / 5) % 2 == 0) ? 880.0 : 1320.0;
-        for (int i = 0; i < 320; ++i) {
-            double t = (double)(f * 320 + i) / 8000.0;
-            buf[i] = (int16_t)(16000.0 * sin(2.0 * 3.14159265 * freq * t));
+    while (g_running) {
+        if (access("/tmp/openfw_siren_on", F_OK) != 0) {
+            usleep(100000);
+            continue;
         }
-        IMPAudioFrame frm;
-        memset(&frm, 0, sizeof(frm));
-        frm.bitwidth = AUDIO_BIT_WIDTH_16;
-        frm.soundmode = AUDIO_SOUND_MODE_MONO;
-        frm.virAddr = (uint32_t*)buf;
-        frm.len = sizeof(buf);
-        IMP_AO_SendFrame(0, 0, &frm, BLOCK);
+        IMPAudioIOAttr attr;
+        memset(&attr, 0, sizeof(attr));
+        attr.samplerate = AUDIO_SAMPLE_RATE_8000;
+        attr.bitwidth = AUDIO_BIT_WIDTH_16;
+        attr.soundmode = AUDIO_SOUND_MODE_MONO;
+        attr.frmNum = 20;
+        attr.numPerFrm = 320;
+        attr.chnCnt = 1;
+        if (IMP_AO_SetPubAttr(0, &attr) != 0) { usleep(200000); continue; }
+        if (IMP_AO_Enable(0) != 0) { usleep(200000); continue; }
+        if (IMP_AO_EnableChn(0, 0) != 0) { IMP_AO_Disable(0); usleep(200000); continue; }
+        IMP_AO_SetVol(0, 0, 85);
+
+        int f = 0;
+        while (g_running && access("/tmp/openfw_siren_on", F_OK) == 0) {
+            double freq = ((f / 5) % 2 == 0) ? 880.0 : 1320.0;
+            for (int i = 0; i < 320; ++i) {
+                double t = (double)((f % 10) * 320 + i) / 8000.0;
+                buf[i] = (int16_t)(18000.0 * sin(2.0 * 3.14159265 * freq * t));
+            }
+            IMPAudioFrame frm;
+            memset(&frm, 0, sizeof(frm));
+            frm.bitwidth = AUDIO_BIT_WIDTH_16;
+            frm.soundmode = AUDIO_SOUND_MODE_MONO;
+            frm.virAddr = (uint32_t*)buf;
+            frm.len = sizeof(buf);
+            IMP_AO_SendFrame(0, 0, &frm, BLOCK);
+            ++f;
+        }
+        usleep(120000);
+        IMP_AO_DisableChn(0, 0);
+        IMP_AO_Disable(0);
     }
-    usleep(120000);
-    IMP_AO_DisableChn(0, 0);
-    IMP_AO_Disable(0);
+    return nullptr;
 }
 
 int main(int argc, char** argv) {
@@ -945,17 +948,20 @@ int main(int argc, char** argv) {
     fflush(stdout);
     delete[] url;
 
-    pthread_t enc_tid, jpg_tid, aud_tid;
+    pthread_t enc_tid, jpg_tid, aud_tid, sir_tid;
     pthread_create(&enc_tid, nullptr, encoder_thread_fn, nullptr);
     pthread_create(&jpg_tid, nullptr, jpeg_thread_fn, nullptr);
     if (g_audio_ok) pthread_create(&aud_tid, nullptr, audio_thread_fn, nullptr);
+    pthread_create(&sir_tid, nullptr, siren_thread_fn, nullptr);
 
     g_scheduler->doEventLoop(&g_watch_loop);
 
     g_running = false;
+    unlink("/tmp/openfw_siren_on");
     pthread_join(enc_tid, nullptr);
     pthread_join(jpg_tid, nullptr);
     if (g_audio_ok) pthread_join(aud_tid, nullptr);
+    pthread_join(sir_tid, nullptr);
     Medium::close(rtspServer);
     env->reclaim();
     delete g_scheduler;
