@@ -61,6 +61,7 @@ static uint32_t g_night_ev_on = 200000;
 static uint32_t g_night_ev_off = 60000;
 static int g_effective_night = 0;
 static int g_effective_ir_led = 0;
+static int g_mic_enable = 1;
 static int g_sd_rec_enable = 1;
 static int g_sd_seg_sec = 60;
 static int g_sd_keep_free_mb = 500;
@@ -93,6 +94,7 @@ static void load_config(const char* path) {
         else if (strcmp(k, "ir_led_mode") == 0) g_ir_led_mode = atoi(v);
         else if (strcmp(k, "night_ev_on") == 0) g_night_ev_on = (uint32_t)strtoul(v, nullptr, 10);
         else if (strcmp(k, "night_ev_off") == 0) g_night_ev_off = (uint32_t)strtoul(v, nullptr, 10);
+        else if (strcmp(k, "mic_enable") == 0) g_mic_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
         else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
         else if (strcmp(k, "sd_keep_free_mb") == 0) g_sd_keep_free_mb = atoi(v);
@@ -577,8 +579,9 @@ static void* jpeg_thread_fn(void*) {
                 apply_night_hw(g_effective_night, compute_ir_led(g_effective_night), last_ev);
             }
             apply_isp_settings();
-            printf("[openfw_rtsp] Config reloaded (night_mode=%d, ir_led_mode=%d, eff_night=%d, eff_ir=%d, bri=%d, sd_rec=%d)\n",
-                   g_night_mode, g_ir_led_mode, g_effective_night, g_effective_ir_led, g_brightness, g_sd_rec_enable);
+            if (g_audio_ok) IMP_AI_SetVolMute(0, 0, g_mic_enable ? 0 : 1);
+            printf("[openfw_rtsp] Config reloaded (night_mode=%d, ir_led_mode=%d, mic=%d, eff_night=%d, eff_ir=%d, bri=%d, sd_rec=%d)\n",
+                   g_night_mode, g_ir_led_mode, g_mic_enable, g_effective_night, g_effective_ir_led, g_brightness, g_sd_rec_enable);
             fflush(stdout);
         }
 
@@ -796,6 +799,7 @@ static int init_audio() {
     if (IMP_AI_EnableChn(0, 0) != 0) return -1;
     IMP_AI_SetVol(0, 0, 75);
     IMP_AI_SetGain(0, 0, 25);
+    IMP_AI_SetVolMute(0, 0, g_mic_enable ? 0 : 1);
     return 0;
 }
 
@@ -817,9 +821,13 @@ static void* audio_thread_fn(void*) {
         int samples = frm.len / 2;
         if (samples > 0 && frm.virAddr) {
             alaw_buf.resize((size_t)samples);
-            const int16_t* pcm = (const int16_t*)frm.virAddr;
-            for (int i = 0; i < samples; ++i) {
-                alaw_buf[i] = linear2alaw(pcm[i]);
+            if (!g_mic_enable) {
+                memset(alaw_buf.data(), 0xD5, (size_t)samples); // G.711 A-law silence
+            } else {
+                const int16_t* pcm = (const int16_t*)frm.virAddr;
+                for (int i = 0; i < samples; ++i) {
+                    alaw_buf[i] = linear2alaw(pcm[i]);
+                }
             }
             struct timeval now;
             gettimeofday(&now, nullptr);
