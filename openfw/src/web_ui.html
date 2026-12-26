@@ -880,6 +880,24 @@
 
             <div class="fields-grid">
               <div>
+                <label class="field-label" for="fps">Klatkarz (FPS)</label>
+                <select id="fps">
+                  <option value="15">15 fps</option>
+                  <option value="25" selected>25 fps</option>
+                  <option value="30">30 fps</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="bitrate">Bitrate (kbps)</label>
+                <select id="bitrate">
+                  <option value="1024">1024 kbps</option>
+                  <option value="2048" selected>2048 kbps</option>
+                  <option value="3072">3072 kbps</option>
+                  <option value="4096">4096 kbps</option>
+                  <option value="6144">6144 kbps</option>
+                </select>
+              </div>
+              <div>
                 <label class="field-label" for="night_mode">Dzień / Noc</label>
                 <select id="night_mode">
                   <option value="2" selected>Auto</option>
@@ -992,7 +1010,7 @@
       const rtspUrl = 'rtsp://' + location.hostname + '/ch0';
       document.getElementById('rtsp-label').textContent = rtspUrl;
 
-      const KEYS = ['brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
+      const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
                     'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
                     'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
@@ -1026,12 +1044,21 @@
       videoCanvas.addEventListener('pointerup', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
       videoCanvas.addEventListener('pointercancel', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
 
-      // Live Snapshot Polling
-      let previewOn = true;
+      // Smooth Live Snapshot Polling (~5 fps)
+      let previewOn = true, snapTimer = null;
+      function scheduleNextSnap() {
+        if (snapTimer) clearTimeout(snapTimer);
+        if (previewOn) snapTimer = setTimeout(snap, 180);
+      }
       function snap() {
         camImg.src = '/snap.jpg?t=' + Date.now();
         hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
       }
+      camImg.addEventListener('load', scheduleNextSnap);
+      camImg.addEventListener('error', function () {
+        if (snapTimer) clearTimeout(snapTimer);
+        if (previewOn) snapTimer = setTimeout(snap, 800);
+      });
       btnRefresh.addEventListener('click', snap);
       btnPreview.addEventListener('click', function () {
         previewOn = !previewOn;
@@ -1040,8 +1067,8 @@
         liveDot.classList.toggle('off', !previewOn);
         pausedBanner.hidden = previewOn;
         if (previewOn) snap();
+        else if (snapTimer) clearTimeout(snapTimer);
       });
-      setInterval(function () { if (previewOn) snap(); }, 1200);
 
       // Mode quick buttons
       function updateModeBtns(modeVal) {
@@ -1125,6 +1152,11 @@
             if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
           });
           updateModeBtns(String(c.night_mode || '2'));
+          const fpsEl = document.getElementById('fps');
+          const brEl = document.getElementById('bitrate');
+          if (fpsEl && brEl) {
+            document.getElementById('hud-stream-label').textContent = 'CH0 • 1920×1080 • ' + fpsEl.value + ' fps • ' + brEl.value + ' kbps';
+          }
         });
       }
 
@@ -1143,6 +1175,11 @@
             setTimeout(function () { el.classList.remove('visible'); }, 2200);
           }
           updateModeBtns(document.getElementById('night_mode').value);
+          const fpsEl = document.getElementById('fps');
+          const brEl = document.getElementById('bitrate');
+          if (fpsEl && brEl) {
+            document.getElementById('hud-stream-label').textContent = 'CH0 • 1920×1080 • ' + fpsEl.value + ' fps • ' + brEl.value + ' kbps';
+          }
         });
       }
 

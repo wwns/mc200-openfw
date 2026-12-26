@@ -43,6 +43,8 @@ static char g_watch_loop = 0;
 static IMPSensorInfo g_sinfo;
 static int g_fps = 25;
 static int g_bitrate = 2048;
+static int g_applied_fps = 25;
+static int g_applied_bitrate = 2048;
 static int g_width = 1920;
 static int g_height = 1080;
 static int g_port = 554;
@@ -106,7 +108,9 @@ static void load_config(const char* path) {
         else if (strcmp(k, "sd_keep_free_mb") == 0) g_sd_keep_free_mb = atoi(v);
     }
     fclose(f);
-    if (g_fps < 5 || g_fps > 30) g_fps = 25;
+    if (g_fps != 15 && g_fps != 25 && g_fps != 30) g_fps = 25;
+    if (g_bitrate < 256) g_bitrate = 256;
+    if (g_bitrate > 8192) g_bitrate = 8192;
     if (g_mic_vol < 0) g_mic_vol = 0; if (g_mic_vol > 100) g_mic_vol = 100;
     if (g_spk_vol < 0) g_spk_vol = 0; if (g_spk_vol > 100) g_spk_vol = 100;
     if (g_siren_type < 0 || g_siren_type > 4) g_siren_type = 0;
@@ -176,6 +180,27 @@ static void apply_isp_settings() {
     IMP_ISP_Tuning_SetISPHflip(g_hflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
     IMP_ISP_Tuning_SetISPVflip(g_vflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
     IMP_ISP_Tuning_SetAntiFlickerAttr(g_antiflicker == 60 ? IMPISP_ANTIFLICKER_60HZ : IMPISP_ANTIFLICKER_50HZ);
+    if (g_fps != g_applied_fps) {
+        int rc_isp = IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
+        IMPEncoderFrmRate efps;
+        efps.frmRateNum = g_fps;
+        efps.frmRateDen = 1;
+        int rc_enc = IMP_Encoder_SetChnFrmRate(0, &efps);
+        printf("[openfw_rtsp] Live FPS -> %d (isp_rc=%d, enc_rc=%d)\n", g_fps, rc_isp, rc_enc);
+        fflush(stdout);
+        g_applied_fps = g_fps;
+    }
+    if (g_bitrate != g_applied_bitrate) {
+        IMPEncoderAttrRcMode rc_mode;
+        memset(&rc_mode, 0, sizeof(rc_mode));
+        if (IMP_Encoder_GetChnAttrRcMode(0, &rc_mode) == 0) {
+            rc_mode.attrH264Cbr.outBitRate = g_bitrate;
+            int rc_br = IMP_Encoder_SetChnAttrRcMode(0, &rc_mode);
+            printf("[openfw_rtsp] Live Bitrate -> %d kbps (rc=%d)\n", g_bitrate, rc_br);
+            fflush(stdout);
+        }
+        g_applied_bitrate = g_bitrate;
+    }
 }
 
 class H264LiveSource;
@@ -605,7 +630,7 @@ static void* jpeg_thread_fn(void*) {
             fflush(stdout);
         }
 
-        if (++auto_tick >= 40) { // every ~2s
+        if (++auto_tick >= 100) { // every ~2s
             auto_tick = 0;
             IMPISPEVAttr ev;
             memset(&ev, 0, sizeof(ev));
@@ -648,7 +673,7 @@ static void* jpeg_thread_fn(void*) {
             }
         }
         if (!g_snap_req) {
-            usleep(50000);
+            usleep(20000);
             continue;
         }
         g_snap_req = false;
@@ -689,6 +714,8 @@ static int init_imp() {
     IMPISPWB wb = {ISP_CORE_WB_MODE_AUTO, 0, 0};
     IMP_ISP_Tuning_SetWB(&wb);
     apply_isp_settings();
+    g_applied_fps = g_fps;
+    g_applied_bitrate = g_bitrate;
     IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
 
     IMPFSChnAttr fs;
