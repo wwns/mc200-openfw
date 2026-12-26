@@ -36,15 +36,16 @@ static const char INDEX_HTML[] =
 ".ptz{display:grid;grid-template-columns:repeat(3,64px);gap:6px;justify-content:center;}"
 ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:10px;}"
 "label{display:flex;flex-direction:column;font-size:13px;color:#d1d5db;gap:4px;}"
-"input[type=text],input[type=number],input[type=password]{background:#111827;color:#fff;border:1px solid #374151;border-radius:6px;padding:6px 8px;}"
+"input[type=text],input[type=number],input[type=password],select{background:#111827;color:#fff;border:1px solid #374151;border-radius:6px;padding:6px 8px;}"
 "</style></head><body><div class='wrap'>"
 "<div class='card'><h1>Mercusys MC200 — OpenFW</h1>"
 "<div class='muted' id='st'>Ladowanie statusu...</div></div>"
 "<div class='card'><img id='cam' src='/snap.jpg' alt='Podglad'>"
 "<div class='row'><button onclick='snap()'>Odswiez</button>"
-"<button class='sec' id='autoBtn' onclick='toggleAuto()'>Auto: ON</button>"
-"<button class='sec' onclick='ircut(0)'>Dzien (0)</button>"
-"<button class='sec' onclick='ircut(1)'>Noc B&W (1)</button></div></div>"
+"<button class='sec' id='autoBtn' onclick='toggleAuto()'>Podglad: ON</button>"
+"<button class='sec' onclick='setNight(2)'>Tryb: Auto</button>"
+"<button class='sec' onclick='setNight(0)'>Dzien</button>"
+"<button class='sec' onclick='setNight(1)'>Noc B&W</button></div></div>"
 "<div class='split'>"
 "<div class='card'><b>PTZ</b><div class='row' style='justify-content:center;'><div class='ptz'>"
 "<div></div><button onclick='ptz(1,1)'>Gora</button><div></div>"
@@ -59,6 +60,8 @@ static const char INDEX_HTML[] =
 "<label>Ostrosc (0-255)<input id='sharpness' type='number' min='0' max='255'></label>"
 "<label>Odbicie H (0/1)<input id='hflip' type='number' min='0' max='1'></label>"
 "<label>Obrot V (0/1)<input id='vflip' type='number' min='0' max='1'></label>"
+"<label>Dzien / Noc<select id='night_mode'><option value='2'>Auto</option><option value='0'>Dzien</option><option value='1'>Noc</option></select></label>"
+"<label>IR LED (GPIO 49)<select id='ir_led_mode'><option value='2'>Auto</option><option value='1'>Wlaczone</option><option value='0'>Wylaczone</option></select></label>"
 "</div><div class='row'><button onclick='saveCfg()'>Zapisz i zastosuj</button><span class='muted' id='msg'></span></div></div>"
 "</div>"
 "<div class='card'><b>SD i Cloudflare R2</b>"
@@ -74,16 +77,16 @@ static const char INDEX_HTML[] =
 "</div><div class='row'><button onclick='saveCfg()'>Zapisz i zastosuj</button></div></div>"
 "</div><script>"
 "let auto=true;"
-"const KEYS=['brightness','contrast','saturation','sharpness','hflip','vflip','sd_rec_enable','sd_seg_sec','r2_enable','r2_endpoint','r2_bucket','r2_access_key','r2_secret_key','r2_snap_interval_sec'];"
+"const KEYS=['brightness','contrast','saturation','sharpness','hflip','vflip','night_mode','ir_led_mode','sd_rec_enable','sd_seg_sec','r2_enable','r2_endpoint','r2_bucket','r2_access_key','r2_secret_key','r2_snap_interval_sec'];"
 "function snap(){document.getElementById('cam').src='/snap.jpg?t='+Date.now();}"
-"function toggleAuto(){auto=!auto;document.getElementById('autoBtn').innerText='Auto: '+(auto?'ON':'OFF');}"
+"function toggleAuto(){auto=!auto;document.getElementById('autoBtn').innerText='Podglad: '+(auto?'ON':'OFF');}"
 "setInterval(()=>{if(auto)snap();},1200);"
 "function ptz(m,d){fetch('/api/ptz?motor='+m+'&dir='+d);}"
 "function ptzStop(){fetch('/api/ptz?stop=1');}"
 "function ptzCenter(){fetch('/api/ptz?center=1');}"
-"function ircut(m){fetch('/api/ircut?mode='+m);}"
+"function setNight(m){document.getElementById('night_mode').value=String(m);saveCfg();setTimeout(loadSt,400);}"
 "function loadSt(){fetch('/api/status').then(r=>r.json()).then(j=>{"
-"document.getElementById('st').innerHTML='Uptime: '+j.uptime+'s | RAM wolne: '+j.mem_free_kb+' KB / '+j.mem_total_kb+' KB | SD wolne: '+j.sd_free_mb+' MB | RTSP: <code>rtsp://'+location.hostname+'/ch0</code>';});}"
+"document.getElementById('st').innerHTML='Uptime: '+j.uptime+'s | RAM: '+j.mem_free_kb+'/'+j.mem_total_kb+' KB | SD: '+j.sd_free_mb+' MB | Tryb: '+(j.night?'Noc':'Dzien')+' | IR LED: '+(j.ir_led?'ON':'OFF')+' (EV '+j.ev+') | RTSP: <code>rtsp://'+location.hostname+'/ch0</code>';});}"
 "function loadCfg(){fetch('/api/config').then(r=>r.json()).then(c=>{KEYS.forEach(k=>{if(c[k]!==undefined&&document.getElementById(k))document.getElementById(k).value=c[k];});});}"
 "function saveCfg(){const p=new URLSearchParams();KEYS.forEach(k=>{const el=document.getElementById(k);if(el)p.set(k,el.value);});"
 "fetch('/api/set?'+p.toString()).then(r=>r.json()).then(j=>{document.getElementById('msg').innerText=j.ok?'Zapisano!':'Blad';});}"
@@ -344,9 +347,17 @@ static void handle_client(int cfd) {
         if (uf) { double d = 0; if (fscanf(uf, "%lf", &d) == 1) up = (long)d; fclose(uf); }
         struct statvfs sv;
         if (statvfs("/tmp/sd", &sv) == 0) sd_mb = ((unsigned long long)sv.f_bavail * sv.f_frsize) / (1024ULL * 1024ULL);
-        char out[160];
-        int ol = snprintf(out, sizeof(out), "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu}",
-                          up, total, mfree, sd_mb);
+        int eff_night = 0, eff_ir = 0;
+        unsigned int ev_val = 0;
+        FILE *nsf = fopen("/tmp/openfw_night_state", "r");
+        if (nsf) {
+            if (fscanf(nsf, "night=%d ir_led=%d ev=%u", &eff_night, &eff_ir, &ev_val) < 2) {}
+            fclose(nsf);
+        }
+        char out[224];
+        int ol = snprintf(out, sizeof(out),
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u}",
+                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val);
         send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
     } else {
         send_resp(cfd, "404 Not Found", "text/plain", "not found", 9);

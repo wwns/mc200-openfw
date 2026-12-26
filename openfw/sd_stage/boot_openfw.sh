@@ -7,13 +7,14 @@ grep -q " /proc " /proc/mounts 2>/dev/null || mount -t proc proc /proc
 grep -q " /sys " /proc/mounts 2>/dev/null  || mount -t sysfs sysfs /sys
 grep -q " /tmp " /proc/mounts 2>/dev/null  || mount -t tmpfs tmpfs /tmp
 
-# LED init: GPIO 43 = Red, GPIO 42 = Green (active_low=0)
-for p in 42 43; do
+# LED init: GPIO 43 = Red, GPIO 42 = Green, GPIO 49 = IR LED (active_low=0)
+for p in 42 43 49; do
     [ -d "/sys/class/gpio/gpio$p" ] || echo "$p" > /sys/class/gpio/export 2>/dev/null
     echo out > "/sys/class/gpio/gpio$p/direction" 2>/dev/null
 done
 echo 1 > /sys/class/gpio/gpio43/value 2>/dev/null
 echo 0 > /sys/class/gpio/gpio42/value 2>/dev/null
+echo 0 > /sys/class/gpio/gpio49/value 2>/dev/null
 
 [ -e /dev/watchdog ] || mknod /dev/watchdog c 10 130
 printf "V" > /dev/watchdog 2>/dev/null
