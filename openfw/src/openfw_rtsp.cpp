@@ -236,7 +236,10 @@ public:
     }
 
     static void deliverFrame0(void* clientData) {
-        if (clientData) ((H264LiveSource*)clientData)->deliverFrame();
+        pthread_mutex_lock(&g_q_mutex);
+        H264LiveSource* src = (clientData == g_active_source) ? g_active_source : nullptr;
+        pthread_mutex_unlock(&g_q_mutex);
+        if (src) src->deliverFrame();
     }
 
 protected:
@@ -359,7 +362,10 @@ public:
     }
 
     static void deliverFrame0(void* clientData) {
-        ((PcmaLiveSource*)clientData)->deliverFrame();
+        pthread_mutex_lock(&g_aq_mutex);
+        PcmaLiveSource* src = (clientData == g_active_audio_source) ? g_active_audio_source : nullptr;
+        pthread_mutex_unlock(&g_aq_mutex);
+        if (src) src->deliverFrame();
     }
 
 protected:
