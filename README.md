@@ -9,16 +9,16 @@
 
 ## Key Features
 
-### 1. OpenFW (SD-Booted, Non-Destructive — Zero Flash Writes)
-- **Live RTSP H.264 Stream (`openfw_rtsp`)** — `1080p @ 25 fps` (`live555` + `libimp.so`), JPEG snapshot on `SIGUSR1`, live ISP reload on `SIGUSR2`, and optional microSD segmented recording.
-- **Embedded Web Control Panel (`openfw_web`, port `:80`)** — lightweight multi-threaded HTTP UI with live snapshot preview, PTZ controls + **Center**, IR-Cut Day/Night switch, ISP sliders (brightness, contrast, saturation, sharpness, flip/mirror), and SD/R2 config.
-- **Silent High-Speed PTZ (`openfw_ptz`)** — `/dev/tmi8150b` driver integration tuned to `oem.config` (`24BYJ28_64`, `max_speed=440`, `ACC_AND_DEC_DISABLE=1`), quick homing (`init`), and exact factory centering (`center`).
-- **LED Status Feedback (`boot_openfw.sh`)** — Red/Green GPIO (`43`/`42`) blink test during boot & PTZ calibration, switching to solid Green when ready.
-- **Dropbear SSH (`:22`)** — full root shell over Wi-Fi (`WQ9001` `hawk_usb.ko`).
+### 1. OpenFW (microSD Boot or Autonomous SPI `mtd7` Runtime)
+- **Live RTSP H.264 + PCMA Audio (`openfw_rtsp`)** — `1080p @ 15/25/30 fps` + `8 kHz` PCMA audio (`/ch0`), `15 fps` RAM MJPEG (`/stream.mjpg`), JPEG snapshot on `SIGUSR1`, live ISP reload on `SIGUSR2`, and scheduled/motion-triggered microSD recording (`REC_*` / `MOT_*`).
+- **Stitch Pro Web UI (`openfw_web`, port `:80`)** — dark NVR console with `1x–9x` digital zoom, Day/Night + independent IR LED (`GPIO 49`), continuous Siren (`GPIO 63`), Mic/Speaker volume, world-anchored `tan(θ)` IVS motion zones (1–3 zones), proportional PTZ tracking, zone Patrol, Privacy blackout + 360° scan, and SD/R2 schedule controls.
+- **Cloudflare R2 Uploader (`openfw_r2`)** — SigV4 HTTPS uploads with `r2_prefix`, All vs Motion-only mode, schedule window, built-in SNTP clock sync, and retry backoff.
+- **Safe SPI OTA (`openfw_flash`)** — update `mtd7` (`rootfs_data`) over Wi-Fi (`POST /api/flash_mtd7`) from the Windows 11 PC app or automatically from microSD (`openfw_mtd7.squashfs`), while keeping `mtd0` (`factory_boot`) untouched for UART recovery.
+- **Dropbear SSH (`:22`)** — full root shell over Wi-Fi.
 
-### 2. Windows 11 Local Configurator (`mc200_pc_app/`)
-- **PySide6 + FastAPI** local desktop tool for configuring stock `MC200` cameras without the mobile app or vendor cloud.
-- Offline SoftAP handshake verification (`device_confirm`) to avoid `max_time=10` lockout, Wi-Fi provisioning, RTSP/ONVIF `third_account` setup, PTZ, and masked JSONL diagnostics.
+### 2. Windows 11 PC App (`mc200_pc_app/`)
+- **PySide6** desktop app (`MercusysMC200.exe` / `MercusysMC200_Setup.exe`) with an **`OpenFW :80` / `Stock :443` mode switcher**.
+- Parallel `/24` **LAN scanner**, live MJPEG preview with `1x–9x` zoom, mouse-drawn world-anchored zones (`tan(θ)`), **live RTSP PCMA audio** (`winmm.dll`), PNG snapshots, motion beep alerts, SD/R2 scheduling, and one-click Wi-Fi `mtd7` SPI flashing.
 
 ---
 
@@ -27,8 +27,10 @@
 ```text
 ├── openfw/
 │   ├── src/
-│   │   ├── openfw_rtsp.cpp    # RTSP H.264 server + snapshot + SD recording
-│   │   ├── openfw_web.c       # Embedded HTTP UI & REST API (:80)
+│   │   ├── openfw_rtsp.cpp    # RTSP H.264 + PCMA, MJPEG, IVS/Patrol, SD rec
+│   │   ├── openfw_web.c       # Embedded HTTP UI, REST API (:80) & Wi-Fi OTA
+│   │   ├── openfw_r2.c        # Cloudflare R2 SigV4 uploader + SNTP
+│   │   ├── openfw_flash.c     # Safe MTD erase/write/verify flasher
 │   │   ├── openfw_ptz.c       # TMI8150B PTZ CLI (init/center/step/cont/rel/status)
 │   │   └── openfw_ircut.c     # TMI8150B IR-Cut Day/Night CLI
 │   ├── sd_stage/
@@ -60,6 +62,23 @@
 
 ---
 
+## Persistent SSH Password & SPI OTA Updates
+
+### Changing the SSH `root` password persistently
+Because `/etc` is bind-mounted in RAM (`/tmp/etc`), running `passwd` alone only changes the password until reboot. To persist a new SSH password across reboots:
+```sh
+passwd
+grep "^root:" /etc/passwd > /tmp/usr_def_audio/root_passwd.line
+[ -f /tmp/sd/root_passwd.line ] && grep "^root:" /etc/passwd > /tmp/sd/root_passwd.line
+sync
+```
+
+### Updating `mtd7` (`rootfs_data`) without UART
+- **Via Wi-Fi (PC App or `curl`):** Use **Wgraj OpenFW (mtd7) do SPI przez Wi-Fi** in `MercusysMC200.exe` (or `POST /api/flash_mtd7` with raw SquashFS binary).
+- **Via microSD:** Copy the SquashFS image to `/tmp/sd/openfw_mtd7.squashfs` and reboot — it flashes, verifies byte-by-byte, renames to `.done`, and reboots automatically.
+
+---
+
 ## Safety Notes
-- **No flash writes:** OpenFW runs purely from microSD + RAM (`/tmp/sd/`).
+- **UART recovery preserved:** `mtd0` (`factory_boot`, `slp` → `isvp_t23#`) is never modified by `openfw_flash`, keeping UART recovery intact.
 - **No private data:** All personal Wi-Fi configs, passwords, R2 keys, and flash dumps are excluded via `.gitignore`.

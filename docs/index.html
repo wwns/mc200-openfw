@@ -234,11 +234,13 @@
     </section>
 
     <section aria-labelledby="quickstart-heading">
-      <h2 id="quickstart-heading" class="section-title">Quick Start (microSD Boot)</h2>
+      <h2 id="quickstart-heading" class="section-title">Quick Start &amp; OTA Updates</h2>
       <pre><code>1. Extract openfw-mc200-sd-v0.2.0.tar.gz onto a FAT32 microSD card.
 2. Add your Wi-Fi credentials in wpa.conf and static IP in boot_openfw.sh.
-3. Boot from microSD via U-Boot / auto_boot_openfw.ps1 (flash remains untouched).
-4. Open http://&lt;CAMERA_IP&gt;/, rtsp://&lt;CAMERA_IP&gt;/ch0, or run MercusysMC200_Setup.exe on Windows 11.</code></pre>
+3. Boot from microSD via U-Boot / auto_boot_openfw.ps1 (or flash mtd7 to SPI).
+4. Update mtd7 anytime over Wi-Fi via MercusysMC200_Setup.exe (POST /api/flash_mtd7) or by placing openfw_mtd7.squashfs on microSD.
+5. Persist a new SSH root password across reboots:
+   passwd &amp;&amp; grep "^root:" /etc/passwd &gt; /tmp/usr_def_audio/root_passwd.line &amp;&amp; sync</code></pre>
     </section>
 
     <footer>
