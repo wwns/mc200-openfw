@@ -672,6 +672,48 @@ static void* jpeg_thread_fn(void*) {
                 }
             }
         }
+        struct stat mst;
+        bool mjpeg_want = (stat("/tmp/openfw_mjpeg_req", &mst) == 0 && (time(nullptr) - mst.st_mtime) <= 3);
+        static bool recv1_on = false;
+
+        if (mjpeg_want && !recv1_on) {
+            if (IMP_Encoder_StartRecvPic(1) == 0) recv1_on = true;
+        } else if (!mjpeg_want && recv1_on) {
+            IMP_Encoder_StopRecvPic(1);
+            recv1_on = false;
+        }
+
+        if (recv1_on) {
+            if (IMP_Encoder_PollingStream(1, 80) == 0) {
+                IMPEncoderStream stream;
+                memset(&stream, 0, sizeof(stream));
+                if (IMP_Encoder_GetStream(1, &stream, 1) == 0) {
+                    FILE* fp = fopen("/dev/shm/live.jpg.tmp", "wb");
+                    if (fp) {
+                        for (uint32_t i = 0; i < stream.packCount; ++i) {
+                            fwrite((const void*)(uintptr_t)stream.pack[i].virAddr, 1, stream.pack[i].length, fp);
+                        }
+                        fclose(fp);
+                        rename("/dev/shm/live.jpg.tmp", "/dev/shm/live.jpg");
+                    }
+                    if (g_snap_req) {
+                        g_snap_req = false;
+                        FILE* sp = fopen("/tmp/snap.jpg.tmp", "wb");
+                        if (sp) {
+                            for (uint32_t i = 0; i < stream.packCount; ++i) {
+                                fwrite((const void*)(uintptr_t)stream.pack[i].virAddr, 1, stream.pack[i].length, sp);
+                            }
+                            fclose(sp);
+                            rename("/tmp/snap.jpg.tmp", "/tmp/snap.jpg");
+                        }
+                    }
+                    IMP_Encoder_ReleaseStream(1, &stream);
+                }
+            }
+            usleep(35000);
+            continue;
+        }
+
         if (!g_snap_req) {
             usleep(20000);
             continue;

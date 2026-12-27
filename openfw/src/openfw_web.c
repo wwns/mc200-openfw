@@ -71,13 +71,18 @@ static void signal_rtsp(int sig) {
 
 static void handle_snap(int fd) {
     struct stat st_before;
-    time_t old_mt = 0;
-    if (stat("/tmp/snap.jpg", &st_before) == 0) old_mt = st_before.st_mtime;
+    time_t old_sec = 0;
+    long old_nsec = 0;
+    if (stat("/tmp/snap.jpg", &st_before) == 0) {
+        old_sec = st_before.st_mtim.tv_sec;
+        old_nsec = st_before.st_mtim.tv_nsec;
+    }
     signal_rtsp(SIGUSR1);
-    for (int i = 0; i < 12; ++i) {
-        usleep(40000);
+    for (int i = 0; i < 15; ++i) {
+        usleep(25000);
         struct stat st_now;
-        if (stat("/tmp/snap.jpg", &st_now) == 0 && (st_now.st_mtime > old_mt || old_mt == 0)) break;
+        if (stat("/tmp/snap.jpg", &st_now) == 0 &&
+            (st_now.st_mtim.tv_sec != old_sec || st_now.st_mtim.tv_nsec != old_nsec || old_sec == 0)) break;
     }
     FILE *jf = fopen("/tmp/snap.jpg", "rb");
     if (!jf) { send_resp(fd, "404 Not Found", "text/plain", "no snapshot", 11); return; }
@@ -91,6 +96,68 @@ static void handle_snap(int fd) {
     fclose(jf);
     send_resp(fd, "200 OK", "image/jpeg", buf, nr);
     free(buf);
+}
+
+static int send_all(int fd, const void *buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = send(fd, (const char*)buf + off, len - off, MSG_NOSIGNAL);
+        if (w <= 0) return -1;
+        off += (size_t)w;
+    }
+    return 0;
+}
+
+static void handle_stream_mjpg(int fd) {
+    static const char hdr[] =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
+        "Cache-Control: no-store\r\n"
+        "Connection: close\r\n\r\n";
+    if (send_all(fd, hdr, sizeof(hdr) - 1) < 0) return;
+
+    time_t last_touch = 0, last_sec = 0;
+    long last_nsec = -1;
+    while (g_running) {
+        time_t now = time(NULL);
+        if (now != last_touch) {
+            last_touch = now;
+            FILE *rf = fopen("/tmp/openfw_mjpeg_req", "w");
+            if (rf) { fprintf(rf, "%ld\n", (long)now); fclose(rf); }
+        }
+        struct stat st;
+        if (stat("/dev/shm/live.jpg", &st) == 0 &&
+            (st.st_mtim.tv_sec != last_sec || st.st_mtim.tv_nsec != last_nsec)) {
+            FILE *jf = fopen("/dev/shm/live.jpg", "rb");
+            if (jf) {
+                fseek(jf, 0, SEEK_END);
+                long sz = ftell(jf);
+                fseek(jf, 0, SEEK_SET);
+                if (sz > 0 && sz <= 2 * 1024 * 1024) {
+                    void *buf = malloc((size_t)sz);
+                    if (buf) {
+                        size_t nr = fread(buf, 1, (size_t)sz, jf);
+                        fclose(jf);
+                        char part[128];
+                        int pl = snprintf(part, sizeof(part),
+                            "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %zu\r\n\r\n", nr);
+                        if (send_all(fd, part, (size_t)pl) < 0 ||
+                            send_all(fd, buf, nr) < 0 ||
+                            send_all(fd, "\r\n", 2) < 0) {
+                            free(buf);
+                            break;
+                        }
+                        free(buf);
+                        last_sec = st.st_mtim.tv_sec;
+                        last_nsec = st.st_mtim.tv_nsec;
+                        continue;
+                    }
+                }
+                fclose(jf);
+            }
+        }
+        usleep(20000);
+    }
 }
 
 static void write_json_escaped(char *dst, size_t max_len, size_t *pos, const char *s) {
@@ -221,6 +288,8 @@ static void handle_client(int cfd) {
         send_resp(cfd, "200 OK", "text/html; charset=utf-8", INDEX_HTML, sizeof(INDEX_HTML) - 1);
     } else if (strcmp(path, "/snap.jpg") == 0) {
         handle_snap(cfd);
+    } else if (strcmp(path, "/stream.mjpg") == 0) {
+        handle_stream_mjpg(cfd);
     } else if (strcmp(path, "/api/config") == 0) {
         handle_get_config(cfd);
     } else if (strcmp(path, "/api/set") == 0) {

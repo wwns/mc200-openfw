@@ -788,7 +788,7 @@
           </div>
 
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
-            <img id="cam" src="/snap.jpg" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
+            <img id="cam" src="/stream.mjpg" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
           </div>
 
           <div class="paused-banner" id="paused-banner" hidden>
@@ -1044,20 +1044,21 @@
       videoCanvas.addEventListener('pointerup', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
       videoCanvas.addEventListener('pointercancel', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
 
-      // Smooth Live Snapshot Polling (~5 fps)
-      let previewOn = true, snapTimer = null;
-      function scheduleNextSnap() {
-        if (snapTimer) clearTimeout(snapTimer);
-        if (previewOn) snapTimer = setTimeout(snap, 180);
-      }
-      function snap() {
-        camImg.src = '/snap.jpg?t=' + Date.now();
+      // Smooth Live MJPEG Stream (/stream.mjpg)
+      let previewOn = true;
+      function startStream() {
+        camImg.src = '/stream.mjpg?t=' + Date.now();
         hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
       }
-      camImg.addEventListener('load', scheduleNextSnap);
+      function snap() {
+        if (previewOn) startStream();
+        else {
+          camImg.src = '/snap.jpg?t=' + Date.now();
+          hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        }
+      }
       camImg.addEventListener('error', function () {
-        if (snapTimer) clearTimeout(snapTimer);
-        if (previewOn) snapTimer = setTimeout(snap, 800);
+        if (previewOn) setTimeout(startStream, 1000);
       });
       btnRefresh.addEventListener('click', snap);
       btnPreview.addEventListener('click', function () {
@@ -1066,9 +1067,12 @@
         this.classList.toggle('active-success', previewOn);
         liveDot.classList.toggle('off', !previewOn);
         pausedBanner.hidden = previewOn;
-        if (previewOn) snap();
-        else if (snapTimer) clearTimeout(snapTimer);
+        if (previewOn) startStream();
+        else camImg.src = '';
       });
+      setInterval(function () {
+        if (previewOn) hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+      }, 1000);
 
       // Mode quick buttons
       function updateModeBtns(modeVal) {
