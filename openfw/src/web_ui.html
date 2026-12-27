@@ -1209,55 +1209,8 @@
         fetch('/api/siren?on=' + (sirenOn ? 0 : 1)).then(r => r.json()).then(j => {
           sirenOn = !!j.siren;
           updateSirenBtn();
-          const mv = document.getElementById('motion-val');
-          const men = document.getElementById('motion_enable').checked;
-          if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }
-          else if (j.motion) { mv.textContent = 'WYKRYTO! (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val warning'; }
-          else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
-          const r2s = document.getElementById('r2-live-st');
-          if (r2s && j.r2_status) r2s.textContent = 'R2: ' + j.r2_status;
         });
-      }
-
-      function loadRecs() {
-        const box = document.getElementById('rec-list');
-        if (!box) return;
-        fetch('/api/rec').then(r => r.json()).then(list => {
-          if (!list || !list.length) {
-            box.innerHTML = '<div class="muted">Brak nagrań w /tmp/sd/rec</div>';
-            return;
-          }
-          box.innerHTML = '';
-          list.forEach(function (it) {
-            const row = document.createElement('div');
-            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:6px;';
-            const info = document.createElement('span');
-            info.textContent = it.name + ' (' + (it.size_kb / 1024).toFixed(1) + ' MB)';
-            info.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:11px;';
-            const acts = document.createElement('span');
-            acts.style.cssText = 'display:flex;gap:6px;flex-shrink:0;';
-            const dl = document.createElement('a');
-            dl.href = '/rec/' + encodeURIComponent(it.name);
-            dl.textContent = 'Pobierz';
-            dl.className = 'btn';
-            dl.style.cssText = 'padding:3px 8px;font-size:11px;text-decoration:none;';
-            const del = document.createElement('button');
-            del.type = 'button';
-            del.textContent = 'Usuń';
-            del.className = 'btn';
-            del.style.cssText = 'padding:3px 8px;font-size:11px;color:var(--danger);';
-            del.addEventListener('click', function () {
-              fetch('/api/rec_del?name=' + encodeURIComponent(it.name)).then(() => loadRecs());
-            });
-            acts.appendChild(dl);
-            acts.appendChild(del);
-            row.appendChild(info);
-            row.appendChild(acts);
-            box.appendChild(row);
-          });
-        });
-      }
-      document.getElementById('btn-rec-refresh').addEventListener('click', loadRecs););
+      });
 
       // PTZ Pad
       const ptzLast = document.getElementById('ptz-last-action');
