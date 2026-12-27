@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <sys/ioctl.h>
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -73,7 +74,8 @@ static int g_motion_enable = 0;
 static int g_motion_sense = 2;
 static int g_motion_siren = 0;
 static int g_target_track = 0;
-static int g_mz_x1 = 0, g_mz_y1 = 0, g_mz_x2 = 100, g_mz_y2 = 100;
+static int g_mz_cnt = 1;
+static int g_mz[3][4] = {{0,0,100,100},{10,10,50,50},{50,50,90,90}};
 static int g_sd_rec_enable = 1;
 static int g_sd_seg_sec = 60;
 static int g_sd_keep_free_mb = 500;
@@ -114,10 +116,21 @@ static void load_config(const char* path) {
         else if (strcmp(k, "motion_sense") == 0) g_motion_sense = atoi(v);
         else if (strcmp(k, "motion_siren") == 0) g_motion_siren = atoi(v) ? 1 : 0;
         else if (strcmp(k, "target_track") == 0) g_target_track = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "motion_zone_cnt") == 0) g_mz_cnt = atoi(v);
         else if (strcmp(k, "motion_zone") == 0) {
             int x1 = 0, y1 = 0, x2 = 100, y2 = 100;
             if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
-                g_mz_x1 = x1; g_mz_y1 = y1; g_mz_x2 = x2; g_mz_y2 = y2;
+                g_mz[0][0] = x1; g_mz[0][1] = y1; g_mz[0][2] = x2; g_mz[0][3] = y2;
+            }
+        } else if (strcmp(k, "motion_zone2") == 0) {
+            int x1 = 10, y1 = 10, x2 = 50, y2 = 50;
+            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
+                g_mz[1][0] = x1; g_mz[1][1] = y1; g_mz[1][2] = x2; g_mz[1][3] = y2;
+            }
+        } else if (strcmp(k, "motion_zone3") == 0) {
+            int x1 = 50, y1 = 50, x2 = 90, y2 = 90;
+            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
+                g_mz[2][0] = x1; g_mz[2][1] = y1; g_mz[2][2] = x2; g_mz[2][3] = y2;
             }
         }
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
@@ -133,10 +146,13 @@ static void load_config(const char* path) {
     if (g_siren_type < 0 || g_siren_type > 4) g_siren_type = 0;
     if (g_motion_sense < 0) g_motion_sense = 0;
     if (g_motion_sense > 4) g_motion_sense = 4;
-    if (g_mz_x1 < 0) g_mz_x1 = 0; if (g_mz_x1 > 95) g_mz_x1 = 95;
-    if (g_mz_y1 < 0) g_mz_y1 = 0; if (g_mz_y1 > 95) g_mz_y1 = 95;
-    if (g_mz_x2 <= g_mz_x1) g_mz_x2 = g_mz_x1 + 5; if (g_mz_x2 > 100) g_mz_x2 = 100;
-    if (g_mz_y2 <= g_mz_y1) g_mz_y2 = g_mz_y1 + 5; if (g_mz_y2 > 100) g_mz_y2 = 100;
+    if (g_mz_cnt < 1) g_mz_cnt = 1; if (g_mz_cnt > 3) g_mz_cnt = 3;
+    for (int z = 0; z < 3; ++z) {
+        if (g_mz[z][0] < 0) g_mz[z][0] = 0; if (g_mz[z][0] > 95) g_mz[z][0] = 95;
+        if (g_mz[z][1] < 0) g_mz[z][1] = 0; if (g_mz[z][1] > 95) g_mz[z][1] = 95;
+        if (g_mz[z][2] <= g_mz[z][0]) g_mz[z][2] = g_mz[z][0] + 5; if (g_mz[z][2] > 100) g_mz[z][2] = 100;
+        if (g_mz[z][3] <= g_mz[z][1]) g_mz[z][3] = g_mz[z][1] + 5; if (g_mz[z][3] > 100) g_mz[z][3] = 100;
+    }
     if (g_sd_seg_sec < 10) g_sd_seg_sec = 60;
     if (g_sd_keep_free_mb < 100) g_sd_keep_free_mb = 500;
 }
@@ -253,34 +269,46 @@ struct StockMoveParam {
 };
 static_assert(sizeof(StockMoveParam) == 1112, "StockMoveParam must be 1112 bytes");
 
+static double g_roi_cx[36];
+static double g_roi_cy[36];
+
 static void build_ivs_param(StockMoveParam* p) {
     memset(p, 0, sizeof(*p));
-    p->skipFrameCnt = 5;
+    p->skipFrameCnt = 4;
     p->frameInfo.width = 640;
     p->frameInfo.height = 360;
-    int x1 = (g_mz_x1 * 640) / 100;
-    int y1 = (g_mz_y1 * 360) / 100;
-    int x2 = (g_mz_x2 * 640) / 100;
-    int y2 = (g_mz_y2 * 360) / 100;
-    if (x2 - x1 < 64) x2 = (x1 + 64 <= 639) ? x1 + 64 : 639;
-    if (y2 - y1 < 48) y2 = (y1 + 48 <= 359) ? y1 + 48 : 359;
-    if (x2 >= 640) x2 = 639;
-    if (y2 >= 360) y2 = 359;
-    int w = x2 - x1;
-    int h = y2 - y1;
-    p->roiRectCnt = 12; // 4x3 grid for Target Tracking + Motion Detection
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            int idx = r * 4 + c;
-            p->sense[idx] = g_motion_sense;
-            p->roiRect[idx].p0.x = x1 + (c * w) / 4;
-            p->roiRect[idx].p0.y = y1 + (r * h) / 3;
-            p->roiRect[idx].p1.x = x1 + ((c + 1) * w) / 4;
-            p->roiRect[idx].p1.y = y1 + ((r + 1) * h) / 3;
-            if (p->roiRect[idx].p1.x >= 640) p->roiRect[idx].p1.x = 639;
-            if (p->roiRect[idx].p1.y >= 360) p->roiRect[idx].p1.y = 359;
+    int idx = 0;
+    for (int z = 0; z < g_mz_cnt && z < 3; ++z) {
+        int x1 = (g_mz[z][0] * 640) / 100;
+        int y1 = (g_mz[z][1] * 360) / 100;
+        int x2 = (g_mz[z][2] * 640) / 100;
+        int y2 = (g_mz[z][3] * 360) / 100;
+        if (x2 - x1 < 64) x2 = (x1 + 64 <= 639) ? x1 + 64 : 639;
+        if (y2 - y1 < 48) y2 = (y1 + 48 <= 359) ? y1 + 48 : 359;
+        if (x2 >= 640) x2 = 639;
+        if (y2 >= 360) y2 = 359;
+        int w = x2 - x1;
+        int h = y2 - y1;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 4; ++c) {
+                int rx1 = x1 + (c * w) / 4;
+                int ry1 = y1 + (r * h) / 3;
+                int rx2 = x1 + ((c + 1) * w) / 4;
+                int ry2 = y1 + ((r + 1) * h) / 3;
+                if (rx2 >= 640) rx2 = 639;
+                if (ry2 >= 360) ry2 = 359;
+                p->sense[idx] = g_motion_sense;
+                p->roiRect[idx].p0.x = rx1;
+                p->roiRect[idx].p0.y = ry1;
+                p->roiRect[idx].p1.x = rx2;
+                p->roiRect[idx].p1.y = ry2;
+                g_roi_cx[idx] = ((rx1 + rx2) * 0.5) / 640.0;
+                g_roi_cy[idx] = ((ry1 + ry2) * 0.5) / 360.0;
+                idx++;
+            }
         }
     }
+    p->roiRectCnt = idx;
 }
 
 static uint8_t linear2alaw(int16_t pcm_val) {
@@ -930,8 +958,8 @@ static int init_imp() {
                     IMP_FrameSource_EnableChn(2) == 0 &&
                     IMP_IVS_StartRecvPic(0) == 0) {
                     g_ivs_ok = true;
-                    printf("[openfw_rtsp] IVS Motion enabled (640x360, sense=%d, zone=%d,%d,%d,%d).\n",
-                           g_motion_sense, g_mz_x1, g_mz_y1, g_mz_x2, g_mz_y2);
+                    printf("[openfw_rtsp] IVS Motion enabled (640x360, sense=%d, zones=%d).\n",
+                           g_motion_sense, g_mz_cnt);
                     fflush(stdout);
                 }
             }
@@ -1125,11 +1153,43 @@ static void* siren_thread_fn(void*) {
     return nullptr;
 }
 
+static int64_t now_ms() {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    return (int64_t)tv.tv_sec * 1000LL + (tv.tv_usec / 1000LL);
+}
+
+static void ptz_glide_rel(int ptz_fd, uint32_t motor_id, int deg, uint16_t speed) {
+    if (ptz_fd < 0 || deg == 0) return;
+    struct {
+        int16_t angle_range; uint16_t max_speed; int32_t total_steps;
+        int32_t phy_min; int32_t phy_max; int16_t end_angle;
+        int8_t fwd; uint8_t pad; uint32_t motor_id;
+    } cap;
+    memset(&cap, 0, sizeof(cap));
+    cap.motor_id = motor_id;
+    if (ioctl(ptz_fd, 0x4018de00, &cap) < 0 || cap.angle_range <= 0) return;
+    int32_t steps = (int32_t)(((int64_t)deg * cap.total_steps) / cap.angle_range);
+    struct {
+        uint32_t cmd; uint32_t flags; uint16_t speed; uint16_t pad1;
+        int32_t delta_or_dir; uint32_t val4; uint32_t motor_id;
+    } msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.cmd = 2; // rel
+    msg.flags = 0; // non-blocking so Pan + Tilt glide simultaneously
+    msg.speed = speed > cap.max_speed ? cap.max_speed : speed;
+    msg.delta_or_dir = steps;
+    msg.motor_id = motor_id;
+    ioctl(ptz_fd, 0x8018de03, &msg);
+}
+
 static void* ivs_thread_fn(void*) {
     unsigned int motion_count = 0;
     time_t last_motion_ts = 0;
-    time_t cooldown_until = 0;
+    int64_t cooldown_until_ms = 0;
     bool auto_siren_active = false;
+    int ptz_fd = open("/dev/tmi8150b", O_RDWR);
+
     while (g_running && g_ivs_ok) {
         if (g_ivs_reload) {
             g_ivs_reload = false;
@@ -1151,15 +1211,17 @@ static void* ivs_thread_fn(void*) {
         IMP_IVS_MoveOutput* out = nullptr;
         if (IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
             time_t now = time(nullptr);
-            int hits = 0, sum_c = 0, sum_r = 0;
-            if (now >= cooldown_until) {
-                for (int r = 0; r < 3; ++r) {
-                    for (int c = 0; c < 4; ++c) {
-                        if (out->retRoi[r * 4 + c]) {
-                            hits++;
-                            sum_c += c;
-                            sum_r += r;
-                        }
+            int64_t tms = now_ms();
+            int roi_cnt = g_mz_cnt * 12;
+            if (roi_cnt > 36) roi_cnt = 36;
+            int hits = 0;
+            double sum_x = 0.0, sum_y = 0.0;
+            if (tms >= cooldown_until_ms) {
+                for (int i = 0; i < roi_cnt; ++i) {
+                    if (out->retRoi[i]) {
+                        hits++;
+                        sum_x += g_roi_cx[i];
+                        sum_y += g_roi_cy[i];
                     }
                 }
             }
@@ -1174,20 +1236,27 @@ static void* ivs_thread_fn(void*) {
                     auto_siren_active = true;
                 }
                 if (g_target_track) {
-                    double avg_c = (double)sum_c / hits;
-                    double avg_r = (double)sum_r / hits;
+                    if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
+                    double avg_x = sum_x / hits;
+                    double avg_y = sum_y / hits;
+                    double dx = 0.5 - avg_x; // +left, -right
+                    double dy = 0.5 - avg_y; // +up, -down
                     int moved = 0;
-                    if (avg_c < 0.9) {
-                        if (system("/tmp/sd/openfw_ptz rel 0 12 440 >/dev/null 2>&1") == 0) moved = 1;
-                    } else if (avg_c > 2.1) {
-                        if (system("/tmp/sd/openfw_ptz rel 0 -12 440 >/dev/null 2>&1") == 0) moved = 1;
+                    if (fabs(dx) > 0.11) {
+                        int deg_x = (int)(dx * 28.0);
+                        if (deg_x > 0 && deg_x < 4) deg_x = 4;
+                        if (deg_x < 0 && deg_x > -4) deg_x = -4;
+                        ptz_glide_rel(ptz_fd, 0, deg_x, 420);
+                        moved = 1;
                     }
-                    if (avg_r < 0.5) {
-                        if (system("/tmp/sd/openfw_ptz rel 1 6 440 >/dev/null 2>&1") == 0) moved = 1;
-                    } else if (avg_r > 1.5) {
-                        if (system("/tmp/sd/openfw_ptz rel 1 -6 440 >/dev/null 2>&1") == 0) moved = 1;
+                    if (fabs(dy) > 0.13) {
+                        int deg_y = (int)(dy * 16.0);
+                        if (deg_y > 0 && deg_y < 3) deg_y = 3;
+                        if (deg_y < 0 && deg_y > -3) deg_y = -3;
+                        ptz_glide_rel(ptz_fd, 1, deg_y, 380);
+                        moved = 1;
                     }
-                    if (moved) cooldown_until = time(nullptr) + 2;
+                    if (moved) cooldown_until_ms = now_ms() + 850;
                 }
             }
 
@@ -1200,6 +1269,7 @@ static void* ivs_thread_fn(void*) {
             if (mf) { fprintf(mf, "motion=%d count=%u last_ts=%ld\n", active, motion_count, (long)last_motion_ts); fclose(mf); }
         }
     }
+    if (ptz_fd >= 0) close(ptz_fd);
     return nullptr;
 }
 

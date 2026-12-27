@@ -790,7 +790,9 @@
 
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
             <img id="cam" src="/stream.mjpg" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
-            <div id="zone-box" hidden style="position:absolute;border:2px dashed #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;"></div>
+            <div id="zone-box-1" hidden style="position:absolute;border:2px dashed #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;color:#38bdf8;font-size:11px;font-weight:700;padding:2px 5px;">1</div>
+            <div id="zone-box-2" hidden style="position:absolute;border:2px dashed #f59e0b;background:rgba(245,158,11,0.14);pointer-events:none;z-index:10;color:#f59e0b;font-size:11px;font-weight:700;padding:2px 5px;">2</div>
+            <div id="zone-box-3" hidden style="position:absolute;border:2px dashed #10b981;background:rgba(16,185,129,0.14);pointer-events:none;z-index:10;color:#10b981;font-size:11px;font-weight:700;padding:2px 5px;">3</div>
           </div>
 
           <div class="paused-banner" id="paused-banner" hidden>
@@ -968,6 +970,22 @@
             </div>
             <div class="fields-grid">
               <div>
+                <label class="field-label" for="motion_zone_cnt">Liczba stref</label>
+                <select id="motion_zone_cnt">
+                  <option value="1" selected>1 strefa</option>
+                  <option value="2">2 strefy</option>
+                  <option value="3">3 strefy</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="active_zone">Edytuj / rysuj</label>
+                <select id="active_zone">
+                  <option value="0" selected>Strefa 1 (niebieska)</option>
+                  <option value="1">Strefa 2 (pomarańcz.)</option>
+                  <option value="2">Strefa 3 (zielona)</option>
+                </select>
+              </div>
+              <div>
                 <label class="field-label" for="mz_x1">Strefa X1 (%)</label>
                 <input type="number" id="mz_x1" value="0" min="0" max="95">
               </div>
@@ -1054,7 +1072,7 @@
 
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
-                    'motion_enable', 'target_track', 'motion_sense', 'motion_siren',
+                    'motion_enable', 'target_track', 'motion_sense', 'motion_siren', 'motion_zone_cnt',
                     'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
                     'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
 
@@ -1202,29 +1220,66 @@
         });
       });
 
-      // Tabs & Zone overlay
+      // Tabs & Multi-Zone overlay (1..3)
       const tabBtns = document.querySelectorAll('.tab-btn');
       const panelCam = document.getElementById('panel-cam');
       const panelIvs = document.getElementById('panel-ivs');
       const panelR2 = document.getElementById('panel-r2');
-      const zoneBox = document.getElementById('zone-box');
+      const zoneBoxes = [
+        document.getElementById('zone-box-1'),
+        document.getElementById('zone-box-2'),
+        document.getElementById('zone-box-3')
+      ];
       const showZoneChk = document.getElementById('show_zone');
+      const zoneCntSel = document.getElementById('motion_zone_cnt');
+      const activeZoneSel = document.getElementById('active_zone');
+      let zones = [[0, 0, 100, 100], [10, 10, 50, 50], [50, 50, 90, 90]];
       let activeTab = 'cam';
 
+      function syncInputsFromZone() {
+        const zi = parseInt(activeZoneSel.value, 10) || 0;
+        document.getElementById('mz_x1').value = zones[zi][0];
+        document.getElementById('mz_y1').value = zones[zi][1];
+        document.getElementById('mz_x2').value = zones[zi][2];
+        document.getElementById('mz_y2').value = zones[zi][3];
+      }
+
       function updateZoneBox() {
+        const zi = parseInt(activeZoneSel.value, 10) || 0;
         const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_x1').value, 10) || 0));
         const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_y1').value, 10) || 0));
         const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById('mz_x2').value, 10) || 100));
         const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById('mz_y2').value, 10) || 100));
-        zoneBox.style.left = x1 + '%';
-        zoneBox.style.top = y1 + '%';
-        zoneBox.style.width = (x2 - x1) + '%';
-        zoneBox.style.height = (y2 - y1) + '%';
-        zoneBox.hidden = !(activeTab === 'ivs' && showZoneChk.checked);
+        zones[zi] = [x1, y1, x2, y2];
+        const cnt = Math.max(1, Math.min(3, parseInt(zoneCntSel.value, 10) || 1));
+        for (let i = 0; i < 3; ++i) {
+          const b = zoneBoxes[i];
+          b.style.left = zones[i][0] + '%';
+          b.style.top = zones[i][1] + '%';
+          b.style.width = (zones[i][2] - zones[i][0]) + '%';
+          b.style.height = (zones[i][3] - zones[i][1]) + '%';
+          b.style.borderStyle = (i === zi) ? 'solid' : 'dashed';
+          b.hidden = !(activeTab === 'ivs' && showZoneChk.checked && i < cnt);
+        }
       }
 
       ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2'].forEach(function (id) {
         document.getElementById(id).addEventListener('input', updateZoneBox);
+      });
+      zoneCntSel.addEventListener('change', function () {
+        const cnt = parseInt(zoneCntSel.value, 10) || 1;
+        if ((parseInt(activeZoneSel.value, 10) || 0) >= cnt) {
+          activeZoneSel.value = String(cnt - 1);
+          syncInputsFromZone();
+        }
+        updateZoneBox();
+      });
+      activeZoneSel.addEventListener('change', function () {
+        const zi = parseInt(activeZoneSel.value, 10) || 0;
+        const cnt = parseInt(zoneCntSel.value, 10) || 1;
+        if (zi >= cnt) zoneCntSel.value = String(zi + 1);
+        syncInputsFromZone();
+        updateZoneBox();
       });
       showZoneChk.addEventListener('change', updateZoneBox);
       document.getElementById('btn-full-zone').addEventListener('click', function () {
@@ -1269,15 +1324,13 @@
             const bind = el.getAttribute('data-bind');
             if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
           });
-          if (c.motion_zone) {
-            const parts = String(c.motion_zone).split(',');
-            if (parts.length === 4) {
-              document.getElementById('mz_x1').value = parts[0];
-              document.getElementById('mz_y1').value = parts[1];
-              document.getElementById('mz_x2').value = parts[2];
-              document.getElementById('mz_y2').value = parts[3];
+          ['motion_zone', 'motion_zone2', 'motion_zone3'].forEach(function (zk, idx) {
+            if (c[zk]) {
+              const parts = String(c[zk]).split(',');
+              if (parts.length === 4) zones[idx] = parts.map(Number);
             }
-          }
+          });
+          syncInputsFromZone();
           updateZoneBox();
           updateModeBtns(String(c.night_mode || '2'));
           const fpsEl = document.getElementById('fps');
@@ -1295,12 +1348,9 @@
           if (!el) return;
           p.set(k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
         });
-        p.set('motion_zone', [
-          document.getElementById('mz_x1').value || '0',
-          document.getElementById('mz_y1').value || '0',
-          document.getElementById('mz_x2').value || '100',
-          document.getElementById('mz_y2').value || '100'
-        ].join(','));
+        p.set('motion_zone', zones[0].join(','));
+        p.set('motion_zone2', zones[1].join(','));
+        p.set('motion_zone3', zones[2].join(','));
         fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
           const el = document.getElementById(statusId || 'status-cam');
           if (el) {
