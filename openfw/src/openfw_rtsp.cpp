@@ -79,6 +79,14 @@ static int g_patrol_enable = 0;
 static int g_mz_cnt = 1;
 static int g_mz[3][6] = {{0,0,100,100,178,14},{10,10,50,50,178,14},{50,50,90,90,178,14}};
 static int g_sd_rec_enable = 1;
+static int g_sd_rec_mode = -1; // -1 = derive from sd_rec_enable; 0=OFF, 1=Continuous, 2=Motion-only
+static int g_sd_post_motion_sec = 20;
+static int g_sd_sched_enable = 0;
+static char g_sd_sched_start[8] = "00:00";
+static char g_sd_sched_end[8] = "23:59";
+static char g_sd_sched_days[8] = "1111111";
+static int g_tz_offset_min = 60;
+static volatile time_t g_last_motion_ts = 0;
 static int g_sd_seg_sec = 60;
 static int g_sd_keep_free_mb = 500;
 
@@ -135,6 +143,13 @@ static void load_config(const char* path) {
             if (n >= 4) { g_mz[2][0]=x1; g_mz[2][1]=y1; g_mz[2][2]=x2; g_mz[2][3]=y2; g_mz[2][4]=(int)(zp+0.5); g_mz[2][5]=(int)(zt+0.5); }
         }
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
+        else if (strcmp(k, "sd_rec_mode") == 0) g_sd_rec_mode = atoi(v);
+        else if (strcmp(k, "sd_post_motion_sec") == 0) g_sd_post_motion_sec = atoi(v);
+        else if (strcmp(k, "sd_sched_enable") == 0) g_sd_sched_enable = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "sd_sched_start") == 0) snprintf(g_sd_sched_start, sizeof(g_sd_sched_start), "%s", v);
+        else if (strcmp(k, "sd_sched_end") == 0) snprintf(g_sd_sched_end, sizeof(g_sd_sched_end), "%s", v);
+        else if (strcmp(k, "sd_sched_days") == 0) snprintf(g_sd_sched_days, sizeof(g_sd_sched_days), "%s", v);
+        else if (strcmp(k, "tz_offset_min") == 0) g_tz_offset_min = atoi(v);
         else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
         else if (strcmp(k, "sd_keep_free_mb") == 0) g_sd_keep_free_mb = atoi(v);
     }
@@ -154,6 +169,9 @@ static void load_config(const char* path) {
         if (g_mz[z][2] <= g_mz[z][0]) g_mz[z][2] = g_mz[z][0] + 5; if (g_mz[z][2] > 100) g_mz[z][2] = 100;
         if (g_mz[z][3] <= g_mz[z][1]) g_mz[z][3] = g_mz[z][1] + 5; if (g_mz[z][3] > 100) g_mz[z][3] = 100;
     }
+    if (g_sd_rec_mode < 0 || g_sd_rec_mode > 2) g_sd_rec_mode = g_sd_rec_enable ? 1 : 0;
+    if (g_sd_post_motion_sec < 5) g_sd_post_motion_sec = 5;
+    if (g_sd_post_motion_sec > 300) g_sd_post_motion_sec = 300;
     if (g_sd_seg_sec < 10) g_sd_seg_sec = 60;
     if (g_sd_keep_free_mb < 100) g_sd_keep_free_mb = 500;
 }
@@ -601,6 +619,34 @@ protected:
     }
 };
 
+static int get_tz_min() {
+    int tz = g_tz_offset_min;
+    FILE* f = fopen("/tmp/openfw_tz_min", "r");
+    if (f) {
+        int v = 0;
+        if (fscanf(f, "%d", &v) == 1) tz = v;
+        fclose(f);
+    }
+    return tz;
+}
+
+static bool is_schedule_active(time_t utc_now, int tz_min, int en, const char* start_s, const char* end_s, const char* days_s) {
+    if (!en) return true;
+    time_t local_t = utc_now + (time_t)tz_min * 60;
+    struct tm lt;
+    gmtime_r(&local_t, &lt);
+    int mon_idx = (lt.tm_wday == 0) ? 6 : (lt.tm_wday - 1);
+    if (strlen(days_s) >= 7 && days_s[mon_idx] == '0') return false;
+    int sh = 0, sm = 0, eh = 23, em = 59;
+    if (sscanf(start_s, "%d:%d", &sh, &sm) != 2) { sh = 0; sm = 0; }
+    if (sscanf(end_s, "%d:%d", &eh, &em) != 2) { eh = 23; em = 59; }
+    int cur_m = lt.tm_hour * 60 + lt.tm_min;
+    int s_m = sh * 60 + sm;
+    int e_m = eh * 60 + em;
+    if (s_m <= e_m) return cur_m >= s_m && cur_m <= e_m;
+    return cur_m >= s_m || cur_m <= e_m; // overnight window e.g. 22:00-06:00
+}
+
 static void rotate_sd_recordings() {
     struct statvfs st;
     if (statvfs("/tmp/sd", &st) != 0) return;
@@ -612,7 +658,7 @@ static void rotate_sd_recordings() {
     char oldest[256] = {0};
     struct dirent* ent;
     while ((ent = readdir(d)) != NULL) {
-        if (strncmp(ent->d_name, "REC_", 4) != 0) continue;
+        if (strncmp(ent->d_name, "REC_", 4) != 0 && strncmp(ent->d_name, "MOT_", 4) != 0) continue;
         if (oldest[0] == '\0' || strcmp(ent->d_name, oldest) < 0) {
             snprintf(oldest, sizeof(oldest), "%s", ent->d_name);
         }
@@ -663,16 +709,23 @@ static void* encoder_thread_fn(void*) {
         struct timeval now;
         gettimeofday(&now, nullptr);
 
-        // SD recording (splits cleanly on IDR/SPS)
-        if (g_sd_rec_enable) {
+        // SD recording (continuous or motion-triggered, schedule-gated)
+        int rmode = (g_sd_rec_mode >= 0) ? g_sd_rec_mode : (g_sd_rec_enable ? 1 : 0);
+        int tz_m = get_tz_min();
+        bool sched_ok = is_schedule_active(now.tv_sec, tz_m, g_sd_sched_enable, g_sd_sched_start, g_sd_sched_end, g_sd_sched_days);
+        bool mot_ok = (rmode == 2) && (g_last_motion_ts > 0) && ((now.tv_sec - g_last_motion_ts) <= g_sd_post_motion_sec);
+        bool want_rec = sched_ok && (rmode == 1 || mot_ok);
+        if (want_rec) {
             bool idr = is_idr_stream(stream);
             if ((rec_fp == nullptr && idr) || (rec_fp != nullptr && (now.tv_sec - rec_start) >= g_sd_seg_sec && idr)) {
                 if (rec_fp) { fclose(rec_fp); rec_fp = nullptr; }
                 rotate_sd_recordings();
+                time_t local_t = now.tv_sec + (time_t)tz_m * 60;
                 struct tm tm_now;
-                localtime_r(&now.tv_sec, &tm_now);
+                gmtime_r(&local_t, &tm_now);
                 char fname[128];
-                snprintf(fname, sizeof(fname), "/tmp/sd/rec/REC_%04d%02d%02d_%02d%02d%02d.h264",
+                snprintf(fname, sizeof(fname), "/tmp/sd/rec/%s_%04d%02d%02d_%02d%02d%02d.h264",
+                         (rmode == 2) ? "MOT" : "REC",
                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
                          tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
                 rec_fp = fopen(fname, "wb");
@@ -1369,7 +1422,7 @@ static void* ivs_thread_fn(void*) {
             }
         }
 
-        if (!g_motion_enable && !g_target_track && !scan_active && !patrol_active && !g_patrol_enable && !track_lock) {
+        if (!g_motion_enable && g_sd_rec_mode != 2 && !g_target_track && !scan_active && !patrol_active && !g_patrol_enable && !track_lock) {
             if (pan_dir != 0) { ptz_stop(ptz_fd, 0); pan_dir = 0; }
             if (tilt_dir != 0) { ptz_stop(ptz_fd, 1); tilt_dir = 0; }
             if (auto_siren_active) {
@@ -1420,6 +1473,7 @@ static void* ivs_thread_fn(void*) {
                 scan_hit_cnt = 0;
             }
             if (hits > 0) {
+                g_last_motion_ts = now;
                 if (g_motion_enable) {
                     if (now - last_motion_ts >= 2) motion_count++;
                     last_motion_ts = now;

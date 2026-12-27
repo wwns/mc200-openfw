@@ -92,6 +92,11 @@ class OpenFWClient:
     def set_config(self, params: Dict[str, Any]) -> Dict[str, Any]:
         return self._get_json("/api/set", params)
 
+    def sync_time(self, ts_utc: Optional[int] = None, tz_offset_min: int = 60) -> Dict[str, Any]:
+        import time as _time
+        ts = int(ts_utc if ts_utc is not None else _time.time())
+        return self._get_json("/api/time", {"ts": ts, "tz": int(tz_offset_min)})
+
     def ptz(
         self,
         *,

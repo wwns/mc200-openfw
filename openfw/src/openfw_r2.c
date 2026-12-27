@@ -7,6 +7,10 @@
 #include <dirent.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netdb.h>
+#include <arpa/inet.h>
 
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
@@ -20,16 +24,29 @@ static void sig_handler(int s) { (void)s; g_running = 0; }
 
 typedef struct {
     int enable;
+    int mode; // 0=OFF, 1=All, 2=Motion-only
     char endpoint[256];
     char bucket[128];
+    char prefix[96];
     char access_key[128];
     char secret_key[128];
     int snap_interval;
+    int sched_enable;
+    char sched_start[8];
+    char sched_end[8];
+    char sched_days[8];
+    int delete_after_upload;
+    int tz_offset_min;
 } r2_cfg_t;
 
 static void load_r2_cfg(r2_cfg_t *c) {
     memset(c, 0, sizeof(*c));
+    c->mode = -1;
     c->snap_interval = 60;
+    snprintf(c->sched_start, sizeof(c->sched_start), "00:00");
+    snprintf(c->sched_end, sizeof(c->sched_end), "23:59");
+    snprintf(c->sched_days, sizeof(c->sched_days), "1111111");
+    c->tz_offset_min = 60;
     FILE *f = fopen("/tmp/sd/openfw.conf", "r");
     if (!f) return;
     char line[320];
@@ -42,14 +59,29 @@ static void load_r2_cfg(r2_cfg_t *c) {
         size_t vl = strlen(v);
         while (vl > 0 && (v[vl - 1] == '\n' || v[vl - 1] == '\r')) v[--vl] = '\0';
         if (strcmp(k, "r2_enable") == 0) c->enable = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "r2_mode") == 0) c->mode = atoi(v);
         else if (strcmp(k, "r2_endpoint") == 0) snprintf(c->endpoint, sizeof(c->endpoint), "%s", v);
         else if (strcmp(k, "r2_bucket") == 0) snprintf(c->bucket, sizeof(c->bucket), "%s", v);
+        else if (strcmp(k, "r2_prefix") == 0) snprintf(c->prefix, sizeof(c->prefix), "%s", v);
         else if (strcmp(k, "r2_access_key") == 0) snprintf(c->access_key, sizeof(c->access_key), "%s", v);
         else if (strcmp(k, "r2_secret_key") == 0) snprintf(c->secret_key, sizeof(c->secret_key), "%s", v);
         else if (strcmp(k, "r2_snap_interval_sec") == 0) c->snap_interval = atoi(v);
+        else if (strcmp(k, "r2_sched_enable") == 0) c->sched_enable = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "r2_sched_start") == 0) snprintf(c->sched_start, sizeof(c->sched_start), "%s", v);
+        else if (strcmp(k, "r2_sched_end") == 0) snprintf(c->sched_end, sizeof(c->sched_end), "%s", v);
+        else if (strcmp(k, "r2_sched_days") == 0) snprintf(c->sched_days, sizeof(c->sched_days), "%s", v);
+        else if (strcmp(k, "r2_delete_after_upload") == 0) c->delete_after_upload = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "tz_offset_min") == 0) c->tz_offset_min = atoi(v);
     }
     fclose(f);
+    if (c->mode < 0 || c->mode > 2) c->mode = c->enable ? 1 : 0;
     if (c->snap_interval < 10) c->snap_interval = 60;
+    FILE *tf = fopen("/tmp/openfw_tz_min", "r");
+    if (tf) {
+        int tz = c->tz_offset_min;
+        if (fscanf(tf, "%d", &tz) == 1) c->tz_offset_min = tz;
+        fclose(tf);
+    }
 }
 
 static void write_state(const char *msg) {
@@ -151,6 +183,10 @@ static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *
                         "Authorization: AWS4-HMAC-SHA256 Credential=%s/%s/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=%s\r\n"
                         "Connection: close\r\n\r\n",
                         uri, host, ctype, nr, payload_hash, amz_date, cfg->access_key, date_stamp, sig_hex);
+    if (hlen < 0 || (size_t)hlen >= sizeof(req_hdr)) {
+        free(buf);
+        return -1;
+    }
 
     mbedtls_net_context server_fd;
     mbedtls_ssl_context ssl;
@@ -227,23 +263,110 @@ static void mark_uploaded(const char *name) {
     if (f) { fprintf(f, "%s\n", name); fclose(f); }
 }
 
+static int is_schedule_active(time_t utc_now, int tz_min, int en, const char *start_s, const char *end_s, const char *days_s) {
+    if (!en) return 1;
+    time_t local_t = utc_now + (time_t)tz_min * 60;
+    struct tm lt;
+    gmtime_r(&local_t, &lt);
+    int mon_idx = (lt.tm_wday == 0) ? 6 : (lt.tm_wday - 1);
+    if (strlen(days_s) >= 7 && days_s[mon_idx] == '0') return 0;
+    int sh = 0, sm = 0, eh = 23, em = 59;
+    if (sscanf(start_s, "%d:%d", &sh, &sm) != 2) { sh = 0; sm = 0; }
+    if (sscanf(end_s, "%d:%d", &eh, &em) != 2) { eh = 23; em = 59; }
+    int cur_m = lt.tm_hour * 60 + lt.tm_min;
+    int s_m = sh * 60 + sm;
+    int e_m = eh * 60 + em;
+    if (s_m <= e_m) return (cur_m >= s_m && cur_m <= e_m) ? 1 : 0;
+    return (cur_m >= s_m || cur_m <= e_m) ? 1 : 0;
+}
+
+static void sntp_try_sync(void) {
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo("pool.ntp.org", "123", &hints, &res) != 0 || !res) return;
+    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd >= 0) {
+        struct timeval tv;
+        tv.tv_sec = 2; tv.tv_usec = 0;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        uint8_t pkt[48];
+        memset(pkt, 0, sizeof(pkt));
+        pkt[0] = 0x1B; // LI=0, VN=3, Mode=3 (client)
+        if (sendto(fd, pkt, sizeof(pkt), 0, res->ai_addr, res->ai_addrlen) == sizeof(pkt)) {
+            ssize_t r = recv(fd, pkt, sizeof(pkt), 0);
+            if (r >= 48) {
+                uint32_t sec = ((uint32_t)pkt[40] << 24) | ((uint32_t)pkt[41] << 16) | ((uint32_t)pkt[42] << 8) | pkt[43];
+                if (sec > 2208988800UL) {
+                    struct timeval stv;
+                    stv.tv_sec = (time_t)(sec - 2208988800UL);
+                    stv.tv_usec = 0;
+                    settimeofday(&stv, NULL);
+                }
+            }
+        }
+        close(fd);
+    }
+    freeaddrinfo(res);
+}
+
+static void build_obj_key(const r2_cfg_t *cfg, const char *subpath, char *out, size_t out_sz) {
+    const char *p = cfg->prefix;
+    while (*p == '/') p++;
+    if (*p) {
+        size_t plen = strlen(p);
+        while (plen > 0 && p[plen - 1] == '/') plen--;
+        if (plen > 0) {
+            snprintf(out, out_sz, "%.*s/%s", (int)plen, p, subpath);
+            return;
+        }
+    }
+    snprintf(out, out_sz, "%s", subpath);
+}
+
 int main(void) {
     signal(SIGINT, sig_handler);
     signal(SIGTERM, sig_handler);
     signal(SIGPIPE, SIG_IGN);
 
     time_t last_snap = 0;
+    time_t last_ntp = 0;
+    int backoff_sec = 5;
     while (g_running) {
         r2_cfg_t cfg;
         load_r2_cfg(&cfg);
-        if (!cfg.enable || !cfg.endpoint[0] || !cfg.bucket[0] || !cfg.access_key[0] || !cfg.secret_key[0]) {
+        if ((!cfg.enable && cfg.mode == 0) || cfg.mode == 0 || !cfg.endpoint[0] || !cfg.bucket[0] || !cfg.access_key[0] || !cfg.secret_key[0]) {
             write_state("OFF");
+            backoff_sec = 5;
             sleep(5);
             continue;
         }
 
         time_t now = time(NULL);
-        if (now - last_snap >= cfg.snap_interval) {
+        if (now < 1767225600L || (now - last_ntp) >= 21600) {
+            sntp_try_sync();
+            now = time(NULL);
+            last_ntp = now;
+        }
+
+        if (!is_schedule_active(now, cfg.tz_offset_min, cfg.sched_enable, cfg.sched_start, cfg.sched_end, cfg.sched_days)) {
+            write_state("SCHED_WAIT");
+            sleep(10);
+            continue;
+        }
+
+        int motion_now = 0;
+        long last_mot_ts = 0;
+        FILE *mf = fopen("/tmp/openfw_motion_state", "r");
+        if (mf) {
+            unsigned int mc = 0;
+            if (fscanf(mf, "motion=%d count=%u last_ts=%ld", &motion_now, &mc, &last_mot_ts) >= 1) {}
+            fclose(mf);
+        }
+        int want_snap = (cfg.mode == 1) || (cfg.mode == 2 && (motion_now || (last_mot_ts > 0 && (now - last_mot_ts) <= cfg.snap_interval)));
+
+        if (want_snap && (now - last_snap >= cfg.snap_interval)) {
             const char *snap_src = (access("/dev/shm/live.jpg", R_OK) == 0) ? "/dev/shm/live.jpg" : "/tmp/snap.jpg";
             if (access(snap_src, R_OK) != 0) {
                 FILE *pf = fopen("/tmp/openfw_rtsp.pid", "r");
@@ -255,18 +378,22 @@ int main(void) {
                 }
             }
             if (access(snap_src, R_OK) == 0) {
+                time_t local_t = now + (time_t)cfg.tz_offset_min * 60;
                 struct tm ltm;
-                localtime_r(&now, &ltm);
-                char key[128];
-                snprintf(key, sizeof(key), "snapshots/snap_%04d%02d%02d_%02d%02d%02d.jpg",
+                gmtime_r(&local_t, &ltm);
+                char sub[96], key[224];
+                snprintf(sub, sizeof(sub), "snapshots/snap_%04d%02d%02d_%02d%02d%02d.jpg",
                          ltm.tm_year + 1900, ltm.tm_mon + 1, ltm.tm_mday, ltm.tm_hour, ltm.tm_min, ltm.tm_sec);
+                build_obj_key(&cfg, sub, key, sizeof(key));
                 int code = r2_put_file(&cfg, snap_src, key, "image/jpeg");
                 char st[96];
                 if (code >= 200 && code < 300) {
-                    snprintf(st, sizeof(st), "OK (%s)", key);
+                    snprintf(st, sizeof(st), "OK (%s)", sub);
                     last_snap = now;
+                    backoff_sec = 5;
                 } else {
-                    snprintf(st, sizeof(st), "ERR HTTP %d", code);
+                    snprintf(st, sizeof(st), "ERR HTTP %d (retry %ds)", code, backoff_sec);
+                    if (backoff_sec < 60) backoff_sec = (backoff_sec == 5) ? 15 : 60;
                 }
                 write_state(st);
             }
@@ -276,27 +403,38 @@ int main(void) {
         if (d) {
             struct dirent *ent;
             while (g_running && (ent = readdir(d)) != NULL) {
-                if (strncmp(ent->d_name, "REC_", 4) != 0) continue;
+                int is_mot = (strncmp(ent->d_name, "MOT_", 4) == 0);
+                int is_rec = (strncmp(ent->d_name, "REC_", 4) == 0);
+                if (!is_mot && !is_rec) continue;
+                if (cfg.mode == 2 && !is_mot) continue;
                 if (is_uploaded(ent->d_name)) continue;
                 char full[192];
                 snprintf(full, sizeof(full), "/tmp/sd/rec/%s", ent->d_name);
                 struct stat st;
                 if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && (now - st.st_mtime) >= 15) {
-                    char key[160];
-                    snprintf(key, sizeof(key), "recordings/%s", ent->d_name);
+                    char sub[128], key[256];
+                    snprintf(sub, sizeof(sub), "recordings/%s", ent->d_name);
+                    build_obj_key(&cfg, sub, key, sizeof(key));
                     int code = r2_put_file(&cfg, full, key, "video/h264");
                     if (code >= 200 && code < 300) {
                         mark_uploaded(ent->d_name);
+                        if (cfg.delete_after_upload) unlink(full);
                         char sbuf[96];
                         snprintf(sbuf, sizeof(sbuf), "OK (%s)", ent->d_name);
                         write_state(sbuf);
+                        backoff_sec = 5;
+                    } else {
+                        char sbuf[96];
+                        snprintf(sbuf, sizeof(sbuf), "ERR HTTP %d (retry %ds)", code, backoff_sec);
+                        write_state(sbuf);
+                        if (backoff_sec < 60) backoff_sec = (backoff_sec == 5) ? 15 : 60;
                     }
                     break; // one segment per cycle
                 }
             }
             closedir(d);
         }
-        sleep(5);
+        sleep((unsigned int)backoff_sec);
     }
     return 0;
 }

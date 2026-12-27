@@ -485,11 +485,26 @@ class OpenFWPanel(QWidget):
         self.tbl_recs.setSelectionMode(QTableWidget.SingleSelection)
         lay.addWidget(self.tbl_recs, 1)
 
-        grp_r2 = QGroupBox("Nagrywanie SD i Cloudflare R2")
+        grp_r2 = QGroupBox("Harmonogram nagrywania SD i Cloudflare R2")
         rf = QFormLayout(grp_r2)
-        self.chk_sd_rec = QCheckBox("Nagrywanie na kartę SD")
-        self.chk_sd_rec.setChecked(True)
-        self.chk_r2_en = QCheckBox("Automatyczny upload do Cloudflare R2")
+        self.cmb_sd_mode = QComboBox()
+        self.cmb_sd_mode.addItems(["0: Wyłączony", "1: Ciągły", "2: Tylko przy ruchu"])
+        self.cmb_sd_mode.setCurrentIndex(1)
+        self.spn_sd_post = QSpinBox()
+        self.spn_sd_post.setRange(5, 300)
+        self.spn_sd_post.setValue(20)
+        self.chk_sd_sched = QCheckBox("Harmonogram SD")
+        self.ed_sd_start = QLineEdit("00:00")
+        self.ed_sd_end = QLineEdit("23:59")
+        self.ed_sd_days = QLineEdit("1111111")
+
+        self.cmb_r2_mode = QComboBox()
+        self.cmb_r2_mode.addItems(["0: Wyłączony", "1: Wszystko (nagrania + snap)", "2: Tylko zdarzenia ruchu"])
+        self.chk_r2_sched = QCheckBox("Harmonogram R2")
+        self.ed_r2_start = QLineEdit("00:00")
+        self.ed_r2_end = QLineEdit("23:59")
+        self.ed_r2_days = QLineEdit("1111111")
+        self.chk_r2_del = QCheckBox("Usuń z SD po udanym uploadzie do R2")
         self.ed_r2_ep = QLineEdit()
         self.ed_r2_ep.setPlaceholderText("https://<account_id>.r2.cloudflarestorage.com")
         self.ed_r2_bucket = QLineEdit()
@@ -497,11 +512,21 @@ class OpenFWPanel(QWidget):
         self.ed_r2_ak = QLineEdit()
         self.ed_r2_sk = QLineEdit()
         self.ed_r2_sk.setEchoMode(QLineEdit.Password)
-        btn_save_r2 = QPushButton("Zapisz SD i R2")
+        btn_save_r2 = QPushButton("Zapisz harmonogram SD i R2")
         btn_save_r2.clicked.connect(self._save_sd_r2_cfg)
 
-        rf.addRow("", self.chk_sd_rec)
-        rf.addRow("", self.chk_r2_en)
+        rf.addRow("Tryb zapisu SD:", self.cmb_sd_mode)
+        rf.addRow("Dogrywanie po ruchu (s):", self.spn_sd_post)
+        rf.addRow("", self.chk_sd_sched)
+        rf.addRow("SD Od (HH:MM):", self.ed_sd_start)
+        rf.addRow("SD Do (HH:MM):", self.ed_sd_end)
+        rf.addRow("Dni SD (Pn-Nd 1/0):", self.ed_sd_days)
+        rf.addRow("Tryb Cloudflare R2:", self.cmb_r2_mode)
+        rf.addRow("", self.chk_r2_sched)
+        rf.addRow("R2 Od (HH:MM):", self.ed_r2_start)
+        rf.addRow("R2 Do (HH:MM):", self.ed_r2_end)
+        rf.addRow("Dni R2 (Pn-Nd 1/0):", self.ed_r2_days)
+        rf.addRow("", self.chk_r2_del)
         rf.addRow("R2 Endpoint:", self.ed_r2_ep)
         rf.addRow("R2 Bucket:", self.ed_r2_bucket)
         rf.addRow("R2 Prefix:", self.ed_r2_prefix)
@@ -523,6 +548,8 @@ class OpenFWPanel(QWidget):
 
         def _init() -> None:
             try:
+                tz_min = int((datetime.now().astimezone().utcoffset().total_seconds()) // 60)
+                self.client.sync_time(tz_offset_min=tz_min)
                 cfg = self.client.get_config()
                 self._sig_config.emit(cfg)
                 st = self.client.get_status()
@@ -660,8 +687,21 @@ class OpenFWPanel(QWidget):
                 self.video.zones[idx] = parse_zone_tuple(cfg[key], self.video.cur_pan, self.video.cur_tilt)
         self._on_zone_ui_changed()
 
-        self.chk_sd_rec.setChecked(str(cfg.get("sd_rec_enable", "1")) == "1")
-        self.chk_r2_en.setChecked(str(cfg.get("r2_enable", "0")) == "1")
+        sd_m = int(cfg.get("sd_rec_mode", 1 if str(cfg.get("sd_rec_enable", "1")) == "1" else 0))
+        self.cmb_sd_mode.setCurrentIndex(max(0, min(2, sd_m)))
+        self.spn_sd_post.setValue(max(5, min(300, int(cfg.get("sd_post_motion_sec", 20)))))
+        self.chk_sd_sched.setChecked(str(cfg.get("sd_sched_enable", "0")) == "1")
+        self.ed_sd_start.setText(str(cfg.get("sd_sched_start", "00:00")))
+        self.ed_sd_end.setText(str(cfg.get("sd_sched_end", "23:59")))
+        self.ed_sd_days.setText(str(cfg.get("sd_sched_days", "1111111")))
+
+        r2_m = int(cfg.get("r2_mode", 1 if str(cfg.get("r2_enable", "0")) == "1" else 0))
+        self.cmb_r2_mode.setCurrentIndex(max(0, min(2, r2_m)))
+        self.chk_r2_sched.setChecked(str(cfg.get("r2_sched_enable", "0")) == "1")
+        self.ed_r2_start.setText(str(cfg.get("r2_sched_start", "00:00")))
+        self.ed_r2_end.setText(str(cfg.get("r2_sched_end", "23:59")))
+        self.ed_r2_days.setText(str(cfg.get("r2_sched_days", "1111111")))
+        self.chk_r2_del.setChecked(str(cfg.get("r2_delete_after_upload", "0")) == "1")
         self.ed_r2_ep.setText(str(cfg.get("r2_endpoint", "")))
         self.ed_r2_bucket.setText(str(cfg.get("r2_bucket", "")))
         self.ed_r2_prefix.setText(str(cfg.get("r2_prefix", "")))
@@ -781,9 +821,23 @@ class OpenFWPanel(QWidget):
     def _save_sd_r2_cfg(self) -> None:
         if not self._sync_host():
             return
+        sd_m = self.cmb_sd_mode.currentIndex()
+        r2_m = self.cmb_r2_mode.currentIndex()
         params: Dict[str, Any] = {
-            "sd_rec_enable": 1 if self.chk_sd_rec.isChecked() else 0,
-            "r2_enable": 1 if self.chk_r2_en.isChecked() else 0,
+            "sd_rec_mode": sd_m,
+            "sd_rec_enable": 1 if sd_m > 0 else 0,
+            "sd_post_motion_sec": self.spn_sd_post.value(),
+            "sd_sched_enable": 1 if self.chk_sd_sched.isChecked() else 0,
+            "sd_sched_start": self.ed_sd_start.text().strip() or "00:00",
+            "sd_sched_end": self.ed_sd_end.text().strip() or "23:59",
+            "sd_sched_days": self.ed_sd_days.text().strip() or "1111111",
+            "r2_mode": r2_m,
+            "r2_enable": 1 if r2_m > 0 else 0,
+            "r2_sched_enable": 1 if self.chk_r2_sched.isChecked() else 0,
+            "r2_sched_start": self.ed_r2_start.text().strip() or "00:00",
+            "r2_sched_end": self.ed_r2_end.text().strip() or "23:59",
+            "r2_sched_days": self.ed_r2_days.text().strip() or "1111111",
+            "r2_delete_after_upload": 1 if self.chk_r2_del.isChecked() else 0,
             "r2_endpoint": self.ed_r2_ep.text().strip(),
             "r2_bucket": self.ed_r2_bucket.text().strip(),
             "r2_prefix": self.ed_r2_prefix.text().strip(),

@@ -326,14 +326,14 @@ static void handle_get_config(int fd) {
 
 static void handle_set_config(int fd, const char *qs) {
     if (!qs) { send_resp(fd, "400 Bad Request", "application/json", "{\"ok\":false}", 12); return; }
-    char keys[64][64], vals[64][192];
+    char keys[96][64], vals[96][192];
     int count = 0;
 
     pthread_mutex_lock(&g_cfg_lock);
     FILE *f = fopen("/tmp/sd/openfw.conf", "r");
     if (f) {
         char line[256];
-        while (fgets(line, sizeof(line), f) && count < 64) {
+        while (fgets(line, sizeof(line), f) && count < 96) {
             if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
             char *eq = strchr(line, '=');
             if (!eq) continue;
@@ -373,7 +373,7 @@ static void handle_set_config(int fd, const char *qs) {
                 break;
             }
         }
-        if (!found && count < 64) {
+        if (!found && count < 96) {
             snprintf(keys[count], sizeof(keys[count]), "%s", kdec);
             snprintf(vals[count], sizeof(vals[count]), "%s", vdec);
             count++;
@@ -457,6 +457,22 @@ static void handle_client(int cfd) {
         char out[64];
         int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"mode\":%d}", mode);
         send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
+    } else if (strcmp(path, "/api/time") == 0) {
+        long ts = (long)get_param_int(qs, "ts", 0);
+        int tz = get_param_int(qs, "tz", 60);
+        if (tz < -720) tz = -720;
+        if (tz > 840) tz = 840;
+        if (ts > 1700000000L) {
+            struct timeval tv;
+            tv.tv_sec = ts;
+            tv.tv_usec = 0;
+            settimeofday(&tv, NULL);
+        }
+        FILE *tf = fopen("/tmp/openfw_tz_min", "w");
+        if (tf) { fprintf(tf, "%d\n", tz); fclose(tf); }
+        char out[80];
+        int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"ts\":%ld,\"tz\":%d}", (long)time(NULL), tz);
+        send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
     } else if (strcmp(path, "/api/rec") == 0) {
         handle_rec_list(cfd);
     } else if (strncmp(path, "/rec/", 5) == 0) {
@@ -521,8 +537,8 @@ static void handle_client(int cfd) {
         }
         char out[512];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"pan\":%.1f,\"tilt\":%.1f,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
-                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, cur_pan, cur_tilt, motion_on, motion_cnt);
+                          "{\"uptime\":%ld,\"ts\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"pan\":%.1f,\"tilt\":%.1f,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
+                          up, (long)time(NULL), total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, cur_pan, cur_tilt, motion_on, motion_cnt);
         size_t pos = (size_t)ol;
         write_json_escaped(out, sizeof(out) - 4, &pos, r2_st);
         out[pos++] = '"';

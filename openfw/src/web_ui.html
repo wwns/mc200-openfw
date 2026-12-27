@@ -1014,18 +1014,67 @@
           <!-- Tab 2: SD i Cloudflare R2 -->
           <div class="tab-panel" id="panel-r2" hidden>
             <div class="toggles-row">
-              <label class="toggle-chip"><span>Zapis SD</span><input type="checkbox" id="sd_rec_enable" checked></label>
-              <label class="toggle-chip"><span>R2 włączony</span><input type="checkbox" id="r2_enable"></label>
+              <label class="toggle-chip"><span>Harmonogram SD</span><input type="checkbox" id="sd_sched_enable"></label>
+              <label class="toggle-chip"><span>Harmonogram R2</span><input type="checkbox" id="r2_sched_enable"></label>
+              <label class="toggle-chip"><span>Usuń z SD po R2</span><input type="checkbox" id="r2_delete_after_upload"></label>
             </div>
 
             <div class="fields-grid">
+              <div>
+                <label class="field-label" for="sd_rec_mode">Tryb zapisu SD</label>
+                <select id="sd_rec_mode">
+                  <option value="0">Wyłączony (OFF)</option>
+                  <option value="1" selected>Ciągły (24/7 lub harm.)</option>
+                  <option value="2">Tylko przy ruchu</option>
+                </select>
+              </div>
               <div>
                 <label class="field-label" for="sd_seg_sec">Segment SD (sek)</label>
                 <input type="number" id="sd_seg_sec" value="60" min="10" max="600">
               </div>
               <div>
+                <label class="field-label" for="sd_post_motion_sec">Dogrywanie po ruchu (s)</label>
+                <input type="number" id="sd_post_motion_sec" value="20" min="5" max="300">
+              </div>
+              <div>
+                <label class="field-label" for="sd_sched_days">Dni SD (Pn-Nd, 1/0)</label>
+                <input type="text" id="sd_sched_days" value="1111111" maxlength="7">
+              </div>
+              <div>
+                <label class="field-label" for="sd_sched_start">SD Od (HH:MM)</label>
+                <input type="text" id="sd_sched_start" value="00:00" maxlength="5">
+              </div>
+              <div>
+                <label class="field-label" for="sd_sched_end">SD Do (HH:MM)</label>
+                <input type="text" id="sd_sched_end" value="23:59" maxlength="5">
+              </div>
+              <div>
+                <label class="field-label" for="r2_mode">Tryb Cloudflare R2</label>
+                <select id="r2_mode">
+                  <option value="0">Wyłączony (OFF)</option>
+                  <option value="1">Wszystko (nagrania + snap)</option>
+                  <option value="2">Tylko zdarzenia ruchu</option>
+                </select>
+              </div>
+              <div>
                 <label class="field-label" for="r2_snap_interval_sec">R2 Snapshot (sek)</label>
                 <input type="number" id="r2_snap_interval_sec" value="60" min="10" max="3600">
+              </div>
+              <div>
+                <label class="field-label" for="r2_sched_start">R2 Od (HH:MM)</label>
+                <input type="text" id="r2_sched_start" value="00:00" maxlength="5">
+              </div>
+              <div>
+                <label class="field-label" for="r2_sched_end">R2 Do (HH:MM)</label>
+                <input type="text" id="r2_sched_end" value="23:59" maxlength="5">
+              </div>
+              <div>
+                <label class="field-label" for="r2_sched_days">Dni R2 (Pn-Nd, 1/0)</label>
+                <input type="text" id="r2_sched_days" value="1111111" maxlength="7">
+              </div>
+              <div>
+                <label class="field-label" for="r2_prefix">R2 Prefix</label>
+                <input type="text" id="r2_prefix" placeholder="np. mc200-salon">
               </div>
               <div class="field-full">
                 <label class="field-label" for="r2_endpoint">R2 Endpoint</label>
@@ -1086,8 +1135,9 @@
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
                     'motion_enable', 'target_track', 'patrol_enable', 'privacy_mode', 'motion_sense', 'motion_siren', 'motion_zone_cnt',
-                    'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
-                    'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
+                    'sd_rec_mode', 'sd_post_motion_sec', 'sd_seg_sec', 'sd_sched_enable', 'sd_sched_start', 'sd_sched_end', 'sd_sched_days',
+                    'r2_mode', 'r2_sched_enable', 'r2_sched_start', 'r2_sched_end', 'r2_sched_days', 'r2_delete_after_upload',
+                    'r2_prefix', 'r2_endpoint', 'r2_bucket', 'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
 
       // Digital Zoom + Drag-to-Pan + Touch/Mouse Zone Drawing
       let zm = 1, px = 0, py = 0, drag = false, sx = 0, sy = 0;
@@ -1470,6 +1520,11 @@
           else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
           const r2s = document.getElementById('r2-live-st');
           if (r2s && j.r2_status) r2s.textContent = 'R2: ' + j.r2_status;
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (j.ts && Math.abs(nowSec - j.ts) > 60) {
+            const tzMin = -new Date().getTimezoneOffset();
+            fetch('/api/time?ts=' + nowSec + '&tz=' + tzMin).catch(function () {});
+          }
         });
       }
 
