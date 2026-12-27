@@ -672,6 +672,33 @@ static void rotate_sd_recordings() {
     }
 }
 
+static void copy_rec_thumb(const char* mp4_path) {
+    const char* src = (access("/dev/shm/live.jpg", R_OK) == 0) ? "/dev/shm/live.jpg" : "/tmp/snap.jpg";
+    FILE* in = fopen(src, "rb");
+    if (!in) return;
+    char jpg_path[144], tmp_path[160];
+    snprintf(jpg_path, sizeof(jpg_path), "%s", mp4_path);
+    char* dot = strrchr(jpg_path, '.');
+    if (dot) snprintf(dot, sizeof(jpg_path) - (size_t)(dot - jpg_path), ".jpg");
+    else { fclose(in); return; }
+    const char* sl = strrchr(jpg_path, '/');
+    if (sl) {
+        size_t dlen = (size_t)(sl - jpg_path + 1);
+        snprintf(tmp_path, sizeof(tmp_path), "%.*s.tmp_%s", (int)dlen, jpg_path, sl + 1);
+    } else {
+        snprintf(tmp_path, sizeof(tmp_path), ".tmp_%s", jpg_path);
+    }
+    FILE* out = fopen(tmp_path, "wb");
+    if (!out) { fclose(in); return; }
+    uint8_t buf[8192];
+    size_t nr;
+    while ((nr = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, nr, out);
+    fclose(in);
+    fflush(out);
+    fclose(out);
+    rename(tmp_path, jpg_path);
+}
+
 static bool is_idr_stream(const IMPEncoderStream& stream) {
     for (uint32_t i = 0; i < stream.packCount; ++i) {
         const uint8_t* raw = (const uint8_t*)(uintptr_t)stream.pack[i].virAddr;
@@ -731,6 +758,7 @@ static void* encoder_thread_fn(void*) {
                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
                          tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
                 rec_mp4 = mp4_open(fname, (uint16_t)g_width, (uint16_t)g_height);
+                if (rec_mp4) copy_rec_thumb(fname);
                 rec_start = now.tv_sec;
             }
             if (rec_mp4) {

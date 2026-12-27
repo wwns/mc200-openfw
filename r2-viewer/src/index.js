@@ -139,13 +139,24 @@ export default {
         const type = url.searchParams.get("type") || "all";
         const cursor = url.searchParams.get("cursor") || undefined;
         const listed = await env.BUCKET.list({ prefix, cursor, limit: 200 });
+        const keySet = new Set(listed.objects.map((o) => o.key));
         const items = listed.objects
-          .filter((o) => matchType(o.key, type))
-          .map((o) => ({
-            key: o.key,
-            size: o.size,
-            uploaded: o.uploaded ? o.uploaded.toISOString() : "",
-          }))
+          .filter((o) => {
+            if (/^recordings\/.*\.(jpg|jpeg)$/i.test(o.key)) {
+              const mp4Key = o.key.replace(/\.(jpg|jpeg)$/i, ".mp4");
+              if (keySet.has(mp4Key)) return false;
+            }
+            return matchType(o.key, type);
+          })
+          .map((o) => {
+            const thumbKey = /\.mp4$/i.test(o.key) ? o.key.replace(/\.mp4$/i, ".jpg") : "";
+            return {
+              key: o.key,
+              size: o.size,
+              uploaded: o.uploaded ? o.uploaded.toISOString() : "",
+              thumb: thumbKey && keySet.has(thumbKey) ? thumbKey : null,
+            };
+          })
           .sort((a, b) => (b.uploaded > a.uploaded ? 1 : b.uploaded < a.uploaded ? -1 : 0));
         return jsonResp({
           ok: true,
@@ -217,6 +228,9 @@ export default {
         const key = url.searchParams.get("key") || "";
         if (!isValidKey(key)) return jsonResp({ ok: false, error: "bad_key" }, 400);
         await env.BUCKET.delete(key);
+        if (/^recordings\/.*\.mp4$/i.test(key)) {
+          await env.BUCKET.delete(key.replace(/\.mp4$/i, ".jpg"));
+        }
         return jsonResp({ ok: true });
       }
 
@@ -267,6 +281,9 @@ const HTML_UI = `<!doctype html>
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
     .thumb { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #05080d; cursor: pointer; display: block; }
+    .vid-wrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #05080d; cursor: pointer; overflow: hidden; }
+    .vid-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .vid-pill { position: absolute; left: 8px; bottom: 8px; background: rgba(11,15,23,0.82); color: var(--accent); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; font-size: 12px; font-weight: 600; }
     .vid-badge { width: 100%; aspect-ratio: 16/9; background: linear-gradient(135deg, #111927, #1c283d); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; }
     .meta { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
     .name { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
@@ -404,6 +421,19 @@ const HTML_UI = `<!doctype html>
           img.src = '/api/file?key=' + encodeURIComponent(it.key);
           img.onclick = () => openModal(it);
           card.appendChild(img);
+        } else if (isMp4 && it.thumb) {
+          const vw = document.createElement('div');
+          vw.className = 'vid-wrap';
+          const img = document.createElement('img');
+          img.loading = 'lazy';
+          img.src = '/api/file?key=' + encodeURIComponent(it.thumb);
+          const pill = document.createElement('span');
+          pill.className = 'vid-pill';
+          pill.textContent = '▶ Odtwórz MP4';
+          vw.appendChild(img);
+          vw.appendChild(pill);
+          vw.onclick = () => openModal(it);
+          card.appendChild(vw);
         } else {
           const vb = document.createElement('div');
           vb.className = 'vid-badge';

@@ -545,7 +545,9 @@ int main(int argc, char **argv) {
                     build_obj_key(&cfg, sub, key, sizeof(key));
                     char err[96];
                     size_t nlen = strlen(ent->d_name);
-                    const char *ctype = (nlen > 4 && strcmp(ent->d_name + nlen - 4, ".mp4") == 0) ? "video/mp4" : "video/h264";
+                    const char *ctype = "video/h264";
+                    if (nlen > 4 && strcmp(ent->d_name + nlen - 4, ".mp4") == 0) ctype = "video/mp4";
+                    else if (nlen > 4 && strcmp(ent->d_name + nlen - 4, ".jpg") == 0) ctype = "image/jpeg";
                     int code = r2_put_file(&cfg, full, key, ctype, err, sizeof(err));
                     if (code >= 200 && code < 300) {
                         mark_uploaded(ent->d_name);
