@@ -142,7 +142,7 @@ export default {
         const keySet = new Set(listed.objects.map((o) => o.key));
         const items = listed.objects
           .filter((o) => {
-            if (/^recordings\/.*\.(jpg|jpeg)$/i.test(o.key)) {
+            if (/(^|\/)recordings\/.*\.(jpg|jpeg)$/i.test(o.key)) {
               const mp4Key = o.key.replace(/\.(jpg|jpeg)$/i, ".mp4");
               if (keySet.has(mp4Key)) return false;
             }
@@ -228,7 +228,7 @@ export default {
         const key = url.searchParams.get("key") || "";
         if (!isValidKey(key)) return jsonResp({ ok: false, error: "bad_key" }, 400);
         await env.BUCKET.delete(key);
-        if (/^recordings\/.*\.mp4$/i.test(key)) {
+        if (/(^|\/)recordings\/.*\.mp4$/i.test(key)) {
           await env.BUCKET.delete(key.replace(/\.mp4$/i, ".jpg"));
         }
         return jsonResp({ ok: true });

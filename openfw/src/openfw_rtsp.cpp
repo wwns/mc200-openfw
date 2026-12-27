@@ -681,6 +681,7 @@ static void copy_rec_thumb(const char* mp4_path) {
     char* dot = strrchr(jpg_path, '.');
     if (dot) snprintf(dot, sizeof(jpg_path) - (size_t)(dot - jpg_path), ".jpg");
     else { fclose(in); return; }
+    if (access(jpg_path, F_OK) == 0) { fclose(in); return; }
     const char* sl = strrchr(jpg_path, '/');
     if (sl) {
         size_t dlen = (size_t)(sl - jpg_path + 1);
@@ -715,6 +716,7 @@ static bool is_idr_stream(const IMPEncoderStream& stream) {
 
 static void* encoder_thread_fn(void*) {
     mp4_mux_t* rec_mp4 = nullptr;
+    char rec_fname[128] = {0};
     std::vector<uint8_t> rec_frame;
     time_t rec_start = 0;
     mkdir("/tmp/sd/rec", 0755);
@@ -727,7 +729,7 @@ static void* encoder_thread_fn(void*) {
         if (IMP_Encoder_GetStream(0, &stream, 1) < 0) continue;
 
         if (g_privacy_mode) {
-            if (rec_mp4) { mp4_close(rec_mp4); rec_mp4 = nullptr; }
+            if (rec_mp4) { copy_rec_thumb(rec_fname); mp4_close(rec_mp4); rec_mp4 = nullptr; }
             pthread_mutex_lock(&g_q_mutex);
             g_nalu_queue.clear();
             pthread_mutex_unlock(&g_q_mutex);
@@ -747,18 +749,17 @@ static void* encoder_thread_fn(void*) {
         if (want_rec) {
             bool idr = is_idr_stream(stream);
             if ((rec_mp4 == nullptr && idr) || (rec_mp4 != nullptr && (now.tv_sec - rec_start) >= g_sd_seg_sec && idr)) {
-                if (rec_mp4) { mp4_close(rec_mp4); rec_mp4 = nullptr; }
+                if (rec_mp4) { copy_rec_thumb(rec_fname); mp4_close(rec_mp4); rec_mp4 = nullptr; }
                 rotate_sd_recordings();
                 time_t local_t = now.tv_sec + (time_t)tz_m * 60;
                 struct tm tm_now;
                 gmtime_r(&local_t, &tm_now);
-                char fname[128];
-                snprintf(fname, sizeof(fname), "/tmp/sd/rec/%s_%04d%02d%02d_%02d%02d%02d.mp4",
+                snprintf(rec_fname, sizeof(rec_fname), "/tmp/sd/rec/%s_%04d%02d%02d_%02d%02d%02d.mp4",
                          (rmode == 2) ? "MOT" : "REC",
                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
                          tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
-                rec_mp4 = mp4_open(fname, (uint16_t)g_width, (uint16_t)g_height);
-                if (rec_mp4) copy_rec_thumb(fname);
+                rec_mp4 = mp4_open(rec_fname, (uint16_t)g_width, (uint16_t)g_height);
+                if (rec_mp4) copy_rec_thumb(rec_fname);
                 rec_start = now.tv_sec;
             }
             if (rec_mp4) {
@@ -771,6 +772,7 @@ static void* encoder_thread_fn(void*) {
                 mp4_write_annexb_frame(rec_mp4, rec_frame.data(), (uint32_t)rec_frame.size(), pts_us);
             }
         } else if (rec_mp4) {
+            copy_rec_thumb(rec_fname);
             mp4_close(rec_mp4);
             rec_mp4 = nullptr;
         }
