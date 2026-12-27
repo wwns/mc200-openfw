@@ -3,6 +3,7 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -106,6 +107,113 @@ static int send_all(int fd, const void *buf, size_t len) {
         off += (size_t)w;
     }
     return 0;
+}
+
+static int is_safe_rec_name(const char *s) {
+    if (!s || !s[0] || strlen(s) > 96) return 0;
+    if (strstr(s, "..")) return 0;
+    for (size_t i = 0; s[i]; ++i) {
+        char c = s[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+typedef struct {
+    char name[96];
+    unsigned long size_kb;
+    long mtime;
+} rec_entry_t;
+
+static int cmp_rec_desc(const void *a, const void *b) {
+    const rec_entry_t *ra = (const rec_entry_t *)a;
+    const rec_entry_t *rb = (const rec_entry_t *)b;
+    if (rb->mtime > ra->mtime) return 1;
+    if (rb->mtime < ra->mtime) return -1;
+    return strcmp(rb->name, ra->name);
+}
+
+static void handle_rec_list(int fd) {
+    rec_entry_t items[64];
+    int cnt = 0;
+    DIR *d = opendir("/tmp/sd/rec");
+    if (d) {
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL && cnt < 64) {
+            if (!is_safe_rec_name(ent->d_name) || ent->d_name[0] == '.') continue;
+            char full[160];
+            snprintf(full, sizeof(full), "/tmp/sd/rec/%s", ent->d_name);
+            struct stat st;
+            if (stat(full, &st) == 0 && S_ISREG(st.st_mode)) {
+                snprintf(items[cnt].name, sizeof(items[cnt].name), "%s", ent->d_name);
+                items[cnt].size_kb = (unsigned long)(st.st_size / 1024);
+                items[cnt].mtime = (long)st.st_mtime;
+                cnt++;
+            }
+        }
+        closedir(d);
+    }
+    if (cnt > 1) qsort(items, (size_t)cnt, sizeof(rec_entry_t), cmp_rec_desc);
+
+    char *out = (char *)malloc(16384);
+    if (!out) { send_resp(fd, "500 Err", "application/json", "[]", 2); return; }
+    size_t pos = 0;
+    out[pos++] = '[';
+    for (int i = 0; i < cnt && pos + 200 < 16384; ++i) {
+        if (i > 0) out[pos++] = ',';
+        pos += (size_t)snprintf(out + pos, 16384 - pos,
+                                "{\"name\":\"%s\",\"size_kb\":%lu,\"mtime\":%ld}",
+                                items[i].name, items[i].size_kb, items[i].mtime);
+    }
+    out[pos++] = ']';
+    send_resp(fd, "200 OK", "application/json", out, pos);
+    free(out);
+}
+
+static void handle_rec_download(int fd, const char *name) {
+    if (!is_safe_rec_name(name)) { send_resp(fd, "400 Bad Request", "text/plain", "bad name", 8); return; }
+    char full[160];
+    snprintf(full, sizeof(full), "/tmp/sd/rec/%s", name);
+    FILE *f = fopen(full, "rb");
+    if (!f) { send_resp(fd, "404 Not Found", "text/plain", "not found", 9); return; }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz < 0) { fclose(f); send_resp(fd, "500 Err", "text/plain", "err", 3); return; }
+    char hdr[512];
+    int hlen = snprintf(hdr, sizeof(hdr),
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                        "Content-Disposition: attachment; filename=\"%s\"\r\n"
+                        "Content-Length: %ld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        name, sz);
+    if (send_all(fd, hdr, (size_t)hlen) == 0) {
+        char buf[16384];
+        size_t nr;
+        while ((nr = fread(buf, 1, sizeof(buf), f)) > 0) {
+            if (send_all(fd, buf, nr) < 0) break;
+        }
+    }
+    fclose(f);
+}
+
+static void handle_rec_delete(int fd, const char *qs) {
+    char name[96] = {0};
+    if (qs) {
+        const char *p = strstr(qs, "name=");
+        if (p) {
+            p += 5;
+            size_t i = 0;
+            while (p[i] && p[i] != '&' && i < sizeof(name) - 1) { name[i] = p[i]; i++; }
+            name[i] = '\0';
+        }
+    }
+    if (!is_safe_rec_name(name)) { send_resp(fd, "400 Bad Request", "application/json", "{\"ok\":false}", 12); return; }
+    char full[160];
+    snprintf(full, sizeof(full), "/tmp/sd/rec/%s", name);
+    int ok = (unlink(full) == 0) ? 1 : 0;
+    send_resp(fd, "200 OK", "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}", ok ? 11 : 12);
 }
 
 static void handle_stream_mjpg(int fd) {
@@ -338,6 +446,12 @@ static void handle_client(int cfd) {
         char out[64];
         int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"mode\":%d}", mode);
         send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
+    } else if (strcmp(path, "/api/rec") == 0) {
+        handle_rec_list(cfd);
+    } else if (strncmp(path, "/rec/", 5) == 0) {
+        handle_rec_download(cfd, path + 5);
+    } else if (strcmp(path, "/api/rec_del") == 0) {
+        handle_rec_delete(cfd, qs);
     } else if (strcmp(path, "/api/status") == 0) {
         long total = 0, mfree = 0, up = 0;
         unsigned long long sd_mb = 0;
@@ -369,11 +483,24 @@ static void handle_client(int cfd) {
             if (fscanf(msf, "motion=%d count=%u", &motion_on, &motion_cnt) < 1) {}
             fclose(msf);
         }
-        char out[280];
+        char r2_st[96] = "OFF";
+        FILE *r2f = fopen("/tmp/openfw_r2_state", "r");
+        if (r2f) {
+            if (fgets(r2_st, sizeof(r2_st), r2f)) {
+                size_t rl = strlen(r2_st);
+                while (rl > 0 && (r2_st[rl-1] == '\n' || r2_st[rl-1] == '\r')) r2_st[--rl] = '\0';
+            }
+            fclose(r2f);
+        }
+        char out[420];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"motion\":%d,\"motion_count\":%u}",
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
                           up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, motion_on, motion_cnt);
-        send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
+        size_t pos = (size_t)ol;
+        write_json_escaped(out, sizeof(out) - 4, &pos, r2_st);
+        out[pos++] = '"';
+        out[pos++] = '}';
+        send_resp(cfd, "200 OK", "application/json", out, pos);
     } else {
         send_resp(cfd, "404 Not Found", "text/plain", "not found", 9);
     }

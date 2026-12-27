@@ -1045,7 +1045,18 @@
 
             <div class="panel-footer">
               <span class="save-status" id="status-r2">Zapisano i zastosowano</span>
+              <span class="muted" id="r2-live-st" style="font-size:11.5px;">R2: --</span>
               <button type="button" class="btn btn-primary" data-save="status-r2">Zapisz i zastosuj</button>
+            </div>
+
+            <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
+              <div class="card-header" style="padding:0 0 8px;border:0;">
+                <span class="card-title" style="font-size:12.5px;">Nagrania na microSD</span>
+                <button type="button" class="btn" id="btn-rec-refresh" style="padding:4px 9px;font-size:11px;">Odśwież listę</button>
+              </div>
+              <div id="rec-list" style="max-height:200px;overflow-y:auto;display:grid;gap:6px;font-size:12px;">
+                <div class="muted">Ładowanie...</div>
+              </div>
             </div>
           </div>
         </section>
@@ -1203,8 +1214,50 @@
           if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }
           else if (j.motion) { mv.textContent = 'WYKRYTO! (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val warning'; }
           else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
+          const r2s = document.getElementById('r2-live-st');
+          if (r2s && j.r2_status) r2s.textContent = 'R2: ' + j.r2_status;
         });
-      });
+      }
+
+      function loadRecs() {
+        const box = document.getElementById('rec-list');
+        if (!box) return;
+        fetch('/api/rec').then(r => r.json()).then(list => {
+          if (!list || !list.length) {
+            box.innerHTML = '<div class="muted">Brak nagrań w /tmp/sd/rec</div>';
+            return;
+          }
+          box.innerHTML = '';
+          list.forEach(function (it) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:6px;';
+            const info = document.createElement('span');
+            info.textContent = it.name + ' (' + (it.size_kb / 1024).toFixed(1) + ' MB)';
+            info.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:11px;';
+            const acts = document.createElement('span');
+            acts.style.cssText = 'display:flex;gap:6px;flex-shrink:0;';
+            const dl = document.createElement('a');
+            dl.href = '/rec/' + encodeURIComponent(it.name);
+            dl.textContent = 'Pobierz';
+            dl.className = 'btn';
+            dl.style.cssText = 'padding:3px 8px;font-size:11px;text-decoration:none;';
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.textContent = 'Usuń';
+            del.className = 'btn';
+            del.style.cssText = 'padding:3px 8px;font-size:11px;color:var(--danger);';
+            del.addEventListener('click', function () {
+              fetch('/api/rec_del?name=' + encodeURIComponent(it.name)).then(() => loadRecs());
+            });
+            acts.appendChild(dl);
+            acts.appendChild(del);
+            row.appendChild(info);
+            row.appendChild(acts);
+            box.appendChild(row);
+          });
+        });
+      }
+      document.getElementById('btn-rec-refresh').addEventListener('click', loadRecs););
 
       // PTZ Pad
       const ptzLast = document.getElementById('ptz-last-action');
@@ -1302,6 +1355,7 @@
           panelCam.hidden = activeTab !== 'cam';
           panelIvs.hidden = activeTab !== 'ivs';
           panelR2.hidden = activeTab !== 'r2';
+          if (activeTab === 'r2') loadRecs();
           videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
           updateZoneBox();
         });
@@ -1386,8 +1440,50 @@
           if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }
           else if (j.motion) { mv.textContent = 'WYKRYTO! (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val warning'; }
           else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
+          const r2s = document.getElementById('r2-live-st');
+          if (r2s && j.r2_status) r2s.textContent = 'R2: ' + j.r2_status;
         });
       }
+
+      function loadRecs() {
+        const box = document.getElementById('rec-list');
+        if (!box) return;
+        fetch('/api/rec').then(r => r.json()).then(list => {
+          if (!list || !list.length) {
+            box.innerHTML = '<div class="muted">Brak nagrań w /tmp/sd/rec</div>';
+            return;
+          }
+          box.innerHTML = '';
+          list.forEach(function (it) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:6px;';
+            const info = document.createElement('span');
+            info.textContent = it.name + ' (' + (it.size_kb / 1024).toFixed(1) + ' MB)';
+            info.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:11px;';
+            const acts = document.createElement('span');
+            acts.style.cssText = 'display:flex;gap:6px;flex-shrink:0;';
+            const dl = document.createElement('a');
+            dl.href = '/rec/' + encodeURIComponent(it.name);
+            dl.textContent = 'Pobierz';
+            dl.className = 'btn';
+            dl.style.cssText = 'padding:3px 8px;font-size:11px;text-decoration:none;';
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.textContent = 'Usuń';
+            del.className = 'btn';
+            del.style.cssText = 'padding:3px 8px;font-size:11px;color:var(--danger);';
+            del.addEventListener('click', function () {
+              fetch('/api/rec_del?name=' + encodeURIComponent(it.name)).then(() => loadRecs());
+            });
+            acts.appendChild(dl);
+            acts.appendChild(del);
+            row.appendChild(info);
+            row.appendChild(acts);
+            box.appendChild(row);
+          });
+        });
+      }
+      document.getElementById('btn-rec-refresh').addEventListener('click', loadRecs);
 
       // Copy RTSP
       document.getElementById('copy-rtsp').addEventListener('click', function () {

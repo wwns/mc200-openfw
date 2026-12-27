@@ -89,6 +89,7 @@ fi
 
 echo "[OPENFW_READY] ssh root@$CAM_IP | rtsp://$CAM_IP/ch0"
 [ -x /tmp/sd/openfw_web ] && /tmp/sd/openfw_web -p 80 > /tmp/openfw_web.log 2>&1 &
+[ -x /tmp/sd/openfw_r2 ] && /tmp/sd/openfw_r2 > /tmp/openfw_r2.log 2>&1 &
 
 # Calibration + Red/Green LED blink test, then solid Green when ready
 if [ -x /tmp/sd/openfw_ptz ]; then
