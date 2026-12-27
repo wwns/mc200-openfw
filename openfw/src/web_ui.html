@@ -1057,8 +1057,9 @@
                     'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
                     'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
 
-      // Digital Zoom + Drag-to-Pan
+      // Digital Zoom + Drag-to-Pan + Touch/Mouse Zone Drawing
       let zm = 1, px = 0, py = 0, drag = false, sx = 0, sy = 0;
+      let zdraw = false, zx0 = 0, zy0 = 0;
       function applyZoom(val) {
         zm = Math.max(1, Math.min(9, parseFloat(val) || 1));
         if (zm <= 1) { zm = 1; px = 0; py = 0; }
@@ -1069,22 +1070,55 @@
         zoomLabel.textContent = 'Zoom: ' + zm.toFixed(1) + 'x';
         zoomSlider.value = String(zm);
         camImg.style.transform = 'translate(' + px + 'px,' + py + 'px) scale(' + zm + ')';
+        videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
       }
       zoomSlider.addEventListener('input', function () { applyZoom(this.value); });
       btnZoomReset.addEventListener('click', function () { px = 0; py = 0; applyZoom(1); });
       videoCanvas.addEventListener('wheel', function (e) { e.preventDefault(); applyZoom(zm + (e.deltaY < 0 ? 0.5 : -0.5)); }, { passive: false });
+      function ptPct(e) {
+        const r = videoCanvas.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(100, Math.round(((e.clientX - r.left) / r.width) * 100))),
+          y: Math.max(0, Math.min(100, Math.round(((e.clientY - r.top) / r.height) * 100)))
+        };
+      }
       videoCanvas.addEventListener('pointerdown', function (e) {
+        if (activeTab === 'ivs' && zm <= 1) {
+          const p = ptPct(e);
+          zdraw = true; zx0 = p.x; zy0 = p.y;
+          showZoneChk.checked = true;
+          videoCanvas.setPointerCapture(e.pointerId);
+          return;
+        }
         if (zm <= 1) return;
         drag = true; sx = e.clientX - px; sy = e.clientY - py;
         videoCanvas.style.cursor = 'grabbing';
         videoCanvas.setPointerCapture(e.pointerId);
       });
       videoCanvas.addEventListener('pointermove', function (e) {
+        if (zdraw) {
+          const p = ptPct(e);
+          const x1 = Math.min(zx0, p.x), y1 = Math.min(zy0, p.y);
+          const x2 = Math.max(x1 + 5, Math.min(100, Math.max(zx0, p.x)));
+          const y2 = Math.max(y1 + 5, Math.min(100, Math.max(zy0, p.y)));
+          document.getElementById('mz_x1').value = x1;
+          document.getElementById('mz_y1').value = y1;
+          document.getElementById('mz_x2').value = x2;
+          document.getElementById('mz_y2').value = y2;
+          updateZoneBox();
+          return;
+        }
         if (!drag) return;
         px = e.clientX - sx; py = e.clientY - sy; applyZoom(zm);
       });
-      videoCanvas.addEventListener('pointerup', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
-      videoCanvas.addEventListener('pointercancel', function () { drag = false; videoCanvas.style.cursor = 'grab'; });
+      videoCanvas.addEventListener('pointerup', function () {
+        zdraw = false; drag = false;
+        videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
+      });
+      videoCanvas.addEventListener('pointercancel', function () {
+        zdraw = false; drag = false;
+        videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
+      });
 
       // Smooth Live MJPEG Stream (/stream.mjpg)
       let previewOn = true;
@@ -1212,6 +1246,7 @@
           panelCam.hidden = activeTab !== 'cam';
           panelIvs.hidden = activeTab !== 'ivs';
           panelR2.hidden = activeTab !== 'r2';
+          videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
           updateZoneBox();
         });
       });
