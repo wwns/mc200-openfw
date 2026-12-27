@@ -488,7 +488,7 @@ static void handle_client(int cfd) {
         }
         int siren_on = (access("/tmp/openfw_siren_on", F_OK) == 0) ? 1 : 0;
         int privacy_on = (access("/tmp/openfw_privacy", F_OK) == 0) ? 1 : 0;
-        int cur_pan = 178, cur_tilt = 14;
+        double cur_pan = 178.0, cur_tilt = 14.0;
         int pfd = open("/dev/tmi8150b", O_RDONLY);
         if (pfd >= 0) {
             for (uint32_t m = 0; m < 2; ++m) {
@@ -497,7 +497,7 @@ static void handle_client(int cfd) {
                 memset(&cap, 0, sizeof(cap)); cap.mid = m;
                 memset(&st, 0, sizeof(st)); st.mid = m;
                 if (ioctl(pfd, 0x4018de00, &cap) == 0 && ioctl(pfd, 0x4018de01, &st) == 0 && cap.ts > 0) {
-                    int d = (int)((int64_t)st.cs * cap.ar / cap.ts);
+                    double d = (double)st.cs * (double)cap.ar / (double)cap.ts;
                     if (m == 0) cur_pan = d; else cur_tilt = d;
                 }
             }
@@ -521,7 +521,7 @@ static void handle_client(int cfd) {
         }
         char out[512];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"pan\":%d,\"tilt\":%d,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"pan\":%.1f,\"tilt\":%.1f,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
                           up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, cur_pan, cur_tilt, motion_on, motion_cnt);
         size_t pos = (size_t)ol;
         write_json_escaped(out, sizeof(out) - 4, &pos, r2_st);
