@@ -673,15 +673,22 @@ static void rotate_sd_recordings() {
 }
 
 static void copy_rec_thumb(const char* mp4_path) {
-    const char* src = (access("/dev/shm/live.jpg", R_OK) == 0) ? "/dev/shm/live.jpg" : "/tmp/snap.jpg";
-    FILE* in = fopen(src, "rb");
-    if (!in) return;
     char jpg_path[144], tmp_path[160];
     snprintf(jpg_path, sizeof(jpg_path), "%s", mp4_path);
     char* dot = strrchr(jpg_path, '.');
-    if (dot) snprintf(dot, sizeof(jpg_path) - (size_t)(dot - jpg_path), ".jpg");
-    else { fclose(in); return; }
-    if (access(jpg_path, F_OK) == 0) { fclose(in); return; }
+    if (!dot) return;
+    snprintf(dot, sizeof(jpg_path) - (size_t)(dot - jpg_path), ".jpg");
+    if (access(jpg_path, F_OK) == 0) return;
+
+    const char* src = "/dev/shm/live.jpg";
+    if (access(src, R_OK) != 0) {
+        g_snap_req = true;
+        for (int w = 0; w < 25 && g_snap_req; ++w) usleep(20000);
+        usleep(150000);
+        src = "/tmp/snap.jpg";
+    }
+    FILE* in = fopen(src, "rb");
+    if (!in) return;
     const char* sl = strrchr(jpg_path, '/');
     if (sl) {
         size_t dlen = (size_t)(sl - jpg_path + 1);
