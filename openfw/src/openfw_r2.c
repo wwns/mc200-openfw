@@ -39,6 +39,14 @@ typedef struct {
     int tz_offset_min;
 } r2_cfg_t;
 
+static void trim_str(char *s) {
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) s[--len] = '\0';
+    size_t lead = 0;
+    while (s[lead] == ' ' || s[lead] == '\t') lead++;
+    if (lead > 0) memmove(s, s + lead, len - lead + 1);
+}
+
 static void load_r2_cfg(r2_cfg_t *c) {
     memset(c, 0, sizeof(*c));
     c->mode = -1;
@@ -74,6 +82,11 @@ static void load_r2_cfg(r2_cfg_t *c) {
         else if (strcmp(k, "tz_offset_min") == 0) c->tz_offset_min = atoi(v);
     }
     fclose(f);
+    trim_str(c->endpoint);
+    trim_str(c->bucket);
+    trim_str(c->prefix);
+    trim_str(c->access_key);
+    trim_str(c->secret_key);
     if (c->mode < 0 || c->mode > 2) c->mode = c->enable ? 1 : 0;
     if (c->snap_interval < 10) c->snap_interval = 60;
     FILE *tf = fopen("/tmp/openfw_tz_min", "r");
@@ -109,23 +122,39 @@ static void sha256_hex(const void *data, size_t len, char *out_hex) {
     to_hex(hash, 32, out_hex);
 }
 
+static int sha256_file(const char *path, size_t *out_sz, char *out_hex) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts_ret(&ctx, 0);
+    uint8_t io_buf[16384];
+    size_t total = 0, nr;
+    while ((nr = fread(io_buf, 1, sizeof(io_buf), fp)) > 0) {
+        mbedtls_sha256_update_ret(&ctx, io_buf, nr);
+        total += nr;
+    }
+    int ferr = ferror(fp);
+    fclose(fp);
+    if (ferr || total == 0 || total > 64UL * 1024UL * 1024UL) {
+        mbedtls_sha256_free(&ctx);
+        return -1;
+    }
+    uint8_t hash[32];
+    mbedtls_sha256_finish_ret(&ctx, hash);
+    mbedtls_sha256_free(&ctx);
+    to_hex(hash, 32, out_hex);
+    *out_sz = total;
+    return 0;
+}
+
 static void hmac_sha256(const uint8_t *key, size_t key_len, const void *data, size_t data_len, uint8_t *out) {
     const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     mbedtls_md_hmac(md, key, key_len, (const unsigned char *)data, data_len, out);
 }
 
-static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *object_key, const char *ctype) {
-    FILE *fp = fopen(local_path, "rb");
-    if (!fp) return -1;
-    fseek(fp, 0, SEEK_END);
-    long sz = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    if (sz <= 0 || sz > 24 * 1024 * 1024) { fclose(fp); return -1; }
-    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-    if (!buf) { fclose(fp); return -1; }
-    size_t nr = fread(buf, 1, (size_t)sz, fp);
-    fclose(fp);
-    if (nr != (size_t)sz) { free(buf); return -1; }
+static int r2_put_common(const r2_cfg_t *cfg, const char *local_path, const uint8_t *mem_buf, size_t nr, const char *payload_hash, const char *object_key, const char *ctype, char *err_buf, size_t err_sz) {
+    if (err_buf && err_sz > 0) err_buf[0] = '\0';
 
     char host[256];
     const char *hp = cfg->endpoint;
@@ -137,9 +166,6 @@ static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *
 
     char uri[384];
     snprintf(uri, sizeof(uri), "/%s/%s", cfg->bucket, object_key);
-
-    char payload_hash[65];
-    sha256_hex(buf, nr, payload_hash);
 
     time_t now = time(NULL);
     struct tm gtm;
@@ -184,7 +210,7 @@ static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *
                         "Connection: close\r\n\r\n",
                         uri, host, ctype, nr, payload_hash, amz_date, cfg->access_key, date_stamp, sig_hex);
     if (hlen < 0 || (size_t)hlen >= sizeof(req_hdr)) {
-        free(buf);
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "HDR_OVERFLOW");
         return -1;
     }
 
@@ -200,48 +226,110 @@ static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *
     mbedtls_ctr_drbg_init(&ctr_drbg);
 
     int http_code = -1;
-    if (mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)"openfw_r2", 9) == 0 &&
-        mbedtls_net_connect(&server_fd, host, "443", MBEDTLS_NET_PROTO_TCP) == 0 &&
-        mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0) {
-        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
-        mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
-        if (mbedtls_ssl_setup(&ssl, &conf) == 0 && mbedtls_ssl_set_hostname(&ssl, host) == 0) {
-            mbedtls_ssl_set_bio(&ssl, &server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
-            int hs;
-            while ((hs = mbedtls_ssl_handshake(&ssl)) != 0) {
-                if (hs != MBEDTLS_ERR_SSL_WANT_READ && hs != MBEDTLS_ERR_SSL_WANT_WRITE) break;
-            }
-            if (hs == 0) {
-                int off = 0, ok = 1;
-                while (off < hlen) {
-                    int w = mbedtls_ssl_write(&ssl, (const unsigned char *)req_hdr + off, (size_t)(hlen - off));
-                    if (w > 0) off += w;
-                    else if (w != MBEDTLS_ERR_SSL_WANT_READ && w != MBEDTLS_ERR_SSL_WANT_WRITE) { ok = 0; break; }
-                }
+    int rc = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, (const unsigned char *)"openfw_r2", 9);
+    if (rc == 0) rc = mbedtls_net_connect(&server_fd, host, "443", MBEDTLS_NET_PROTO_TCP);
+    if (rc != 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "DNS/TCP -0x%04X", (unsigned)(-rc));
+        goto cleanup;
+    }
+    if (mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "TLS_CFG");
+        goto cleanup;
+    }
+    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
+    mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
+    if (mbedtls_ssl_setup(&ssl, &conf) != 0 || mbedtls_ssl_set_hostname(&ssl, host) != 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "TLS_SETUP");
+        goto cleanup;
+    }
+    mbedtls_ssl_set_bio(&ssl, &server_fd, mbedtls_net_send, mbedtls_net_recv, NULL);
+    int hs;
+    while ((hs = mbedtls_ssl_handshake(&ssl)) != 0) {
+        if (hs != MBEDTLS_ERR_SSL_WANT_READ && hs != MBEDTLS_ERR_SSL_WANT_WRITE) break;
+    }
+    if (hs != 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "TLS -0x%04X", (unsigned)(-hs));
+        goto cleanup;
+    }
+    int off = 0, ok = 1;
+    while (off < hlen) {
+        int w = mbedtls_ssl_write(&ssl, (const unsigned char *)req_hdr + off, (size_t)(hlen - off));
+        if (w > 0) off += w;
+        else if (w != MBEDTLS_ERR_SSL_WANT_READ && w != MBEDTLS_ERR_SSL_WANT_WRITE) { ok = 0; break; }
+    }
+    if (ok && local_path) {
+        FILE *fp = fopen(local_path, "rb");
+        if (!fp) ok = 0;
+        else {
+            uint8_t io_buf[16384];
+            size_t nread;
+            while (ok && (nread = fread(io_buf, 1, sizeof(io_buf), fp)) > 0) {
                 size_t boff = 0;
-                while (ok && boff < nr) {
-                    size_t chunk = (nr - boff > 16384) ? 16384 : (nr - boff);
-                    int w = mbedtls_ssl_write(&ssl, buf + boff, chunk);
+                while (boff < nread) {
+                    int w = mbedtls_ssl_write(&ssl, io_buf + boff, nread - boff);
                     if (w > 0) boff += (size_t)w;
                     else if (w != MBEDTLS_ERR_SSL_WANT_READ && w != MBEDTLS_ERR_SSL_WANT_WRITE) { ok = 0; break; }
                 }
-                if (ok) {
-                    char resp[512] = {0};
-                    int r = mbedtls_ssl_read(&ssl, (unsigned char *)resp, sizeof(resp) - 1);
-                    if (r > 0) sscanf(resp, "HTTP/%*s %d", &http_code);
-                }
             }
+            fclose(fp);
+        }
+    } else if (ok && mem_buf) {
+        size_t boff = 0;
+        while (boff < nr) {
+            size_t chunk = (nr - boff > 16384) ? 16384 : (nr - boff);
+            int w = mbedtls_ssl_write(&ssl, mem_buf + boff, chunk);
+            if (w > 0) boff += (size_t)w;
+            else if (w != MBEDTLS_ERR_SSL_WANT_READ && w != MBEDTLS_ERR_SSL_WANT_WRITE) { ok = 0; break; }
         }
     }
+    if (ok) {
+        char resp[1024] = {0};
+        int tot = 0;
+        while (tot < (int)sizeof(resp) - 1) {
+            int r = mbedtls_ssl_read(&ssl, (unsigned char *)resp + tot, sizeof(resp) - 1 - (size_t)tot);
+            if (r > 0) tot += r;
+            else break;
+        }
+        if (tot > 0) sscanf(resp, "HTTP/%*s %d", &http_code);
+        if ((http_code < 200 || http_code >= 300) && err_buf && err_sz > 0) {
+            const char *cs = strstr(resp, "<Code>");
+            const char *ce = cs ? strstr(cs + 6, "</Code>") : NULL;
+            if (cs && ce && ce > cs + 6 && (ce - (cs + 6)) < 48) {
+                snprintf(err_buf, err_sz, "HTTP %d (%.*s)", http_code, (int)(ce - (cs + 6)), cs + 6);
+            } else if (http_code > 0) {
+                snprintf(err_buf, err_sz, "HTTP %d", http_code);
+            } else {
+                snprintf(err_buf, err_sz, "EMPTY_RESP");
+            }
+        }
+    } else if (err_buf && err_sz > 0) {
+        snprintf(err_buf, err_sz, "SSL_WRITE_ERR");
+    }
 
+cleanup:
     mbedtls_ssl_close_notify(&ssl);
     mbedtls_net_free(&server_fd);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
     mbedtls_ctr_drbg_free(&ctr_drbg);
     mbedtls_entropy_free(&entropy);
-    free(buf);
     return http_code;
+}
+
+static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *object_key, const char *ctype, char *err_buf, size_t err_sz) {
+    size_t sz = 0;
+    char payload_hash[65];
+    if (sha256_file(local_path, &sz, payload_hash) != 0) {
+        if (err_buf && err_sz > 0) snprintf(err_buf, err_sz, "FILE_READ_ERR");
+        return -1;
+    }
+    return r2_put_common(cfg, local_path, NULL, sz, payload_hash, object_key, ctype, err_buf, err_sz);
+}
+
+static int r2_put_mem(const r2_cfg_t *cfg, const void *data, size_t len, const char *object_key, const char *ctype, char *err_buf, size_t err_sz) {
+    char payload_hash[65];
+    sha256_hex(data, len, payload_hash);
+    return r2_put_common(cfg, NULL, (const uint8_t *)data, len, payload_hash, object_key, ctype, err_buf, err_sz);
 }
 
 static int is_uploaded(const char *name) {
@@ -325,10 +413,30 @@ static void build_obj_key(const r2_cfg_t *cfg, const char *subpath, char *out, s
     snprintf(out, out_sz, "%s", subpath);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     signal(SIGINT, sig_handler);
     signal(SIGTERM, sig_handler);
     signal(SIGPIPE, SIG_IGN);
+
+    if (argc >= 2 && strcmp(argv[1], "--test") == 0) {
+        r2_cfg_t cfg;
+        load_r2_cfg(&cfg);
+        if (!cfg.endpoint[0] || !cfg.bucket[0] || !cfg.access_key[0] || !cfg.secret_key[0]) {
+            printf("{\"ok\":false,\"http\":0,\"error\":\"Brak konfiguracji R2\"}\n");
+            return 1;
+        }
+        if (time(NULL) < 1767225600L) sntp_try_sync();
+        char key[224], err[96];
+        build_obj_key(&cfg, "ping.txt", key, sizeof(key));
+        const char *msg = "openfw r2 test ok\n";
+        int code = r2_put_mem(&cfg, msg, strlen(msg), key, "text/plain", err, sizeof(err));
+        if (code >= 200 && code < 300) {
+            printf("{\"ok\":true,\"http\":%d,\"key\":\"%s\"}\n", code, key);
+            return 0;
+        }
+        printf("{\"ok\":false,\"http\":%d,\"error\":\"%s\"}\n", code, err[0] ? err : "UPLOAD_ERR");
+        return 1;
+    }
 
     time_t last_snap = 0;
     time_t last_ntp = 0;
@@ -385,14 +493,15 @@ int main(void) {
                 snprintf(sub, sizeof(sub), "snapshots/snap_%04d%02d%02d_%02d%02d%02d.jpg",
                          ltm.tm_year + 1900, ltm.tm_mon + 1, ltm.tm_mday, ltm.tm_hour, ltm.tm_min, ltm.tm_sec);
                 build_obj_key(&cfg, sub, key, sizeof(key));
-                int code = r2_put_file(&cfg, snap_src, key, "image/jpeg");
-                char st[96];
+                char err[96];
+                int code = r2_put_file(&cfg, snap_src, key, "image/jpeg", err, sizeof(err));
+                char st[128];
                 if (code >= 200 && code < 300) {
                     snprintf(st, sizeof(st), "OK (%s)", sub);
                     last_snap = now;
                     backoff_sec = 5;
                 } else {
-                    snprintf(st, sizeof(st), "ERR HTTP %d (retry %ds)", code, backoff_sec);
+                    snprintf(st, sizeof(st), "ERR %s (retry %ds)", err[0] ? err : "HTTP", backoff_sec);
                     if (backoff_sec < 60) backoff_sec = (backoff_sec == 5) ? 15 : 60;
                 }
                 write_state(st);
@@ -415,7 +524,8 @@ int main(void) {
                     char sub[128], key[256];
                     snprintf(sub, sizeof(sub), "recordings/%s", ent->d_name);
                     build_obj_key(&cfg, sub, key, sizeof(key));
-                    int code = r2_put_file(&cfg, full, key, "video/h264");
+                    char err[96];
+                    int code = r2_put_file(&cfg, full, key, "video/h264", err, sizeof(err));
                     if (code >= 200 && code < 300) {
                         mark_uploaded(ent->d_name);
                         if (cfg.delete_after_upload) unlink(full);
@@ -424,8 +534,8 @@ int main(void) {
                         write_state(sbuf);
                         backoff_sec = 5;
                     } else {
-                        char sbuf[96];
-                        snprintf(sbuf, sizeof(sbuf), "ERR HTTP %d (retry %ds)", code, backoff_sec);
+                        char sbuf[128];
+                        snprintf(sbuf, sizeof(sbuf), "ERR %s (retry %ds)", err[0] ? err : "HTTP", backoff_sec);
                         write_state(sbuf);
                         if (backoff_sec < 60) backoff_sec = (backoff_sec == 5) ? 15 : 60;
                     }

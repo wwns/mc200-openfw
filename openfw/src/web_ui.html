@@ -1097,6 +1097,8 @@
             <div class="panel-footer">
               <span class="save-status" id="status-r2">Zapisano i zastosowano</span>
               <span class="muted" id="r2-live-st" style="font-size:11.5px;">R2: --</span>
+              <span class="muted" id="r2-test-st" style="font-size:11.5px;font-weight:600;"></span>
+              <button type="button" class="btn" id="btn-r2-test">Test R2</button>
               <button type="button" class="btn btn-primary" data-save="status-r2">Zapisz i zastosuj</button>
             </div>
 
@@ -1473,7 +1475,7 @@
         p.set('motion_zone', zones[0].join(','));
         p.set('motion_zone2', zones[1].join(','));
         p.set('motion_zone3', zones[2].join(','));
-        fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
+        return fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
           const el = document.getElementById(statusId || 'status-cam');
           if (el) {
             el.textContent = j.ok ? 'Zapisano i zastosowano' : 'Błąd zapisu';
@@ -1486,12 +1488,35 @@
           if (fpsEl && brEl) {
             document.getElementById('hud-stream-label').textContent = 'CH0 • 1920×1080 • ' + fpsEl.value + ' fps • ' + brEl.value + ' kbps';
           }
+          return j;
         });
       }
 
       document.querySelectorAll('[data-save]').forEach(function (btn) {
         btn.addEventListener('click', function () { saveCfg(this.getAttribute('data-save')); });
       });
+
+      const btnR2Test = document.getElementById('btn-r2-test');
+      if (btnR2Test) {
+        btnR2Test.addEventListener('click', function () {
+          const r2t = document.getElementById('r2-test-st');
+          if (r2t) { r2t.style.color = '#fbbf24'; r2t.textContent = 'Test: łączenie...'; }
+          btnR2Test.disabled = true;
+          saveCfg('status-r2')
+            .then(() => fetch('/api/r2_test'))
+            .then(r => r.json())
+            .then(j => {
+              if (r2t) {
+                r2t.style.color = j.ok ? '#34d399' : '#f87171';
+                r2t.textContent = j.ok ? ('Test OK (' + (j.key || 'ping.txt') + ')') : ('Test ERR: ' + (j.error || ('HTTP ' + j.http)));
+              }
+            })
+            .catch(() => {
+              if (r2t) { r2t.style.color = '#f87171'; r2t.textContent = 'Test ERR: brak odpowiedzi'; }
+            })
+            .finally(() => { btnR2Test.disabled = false; });
+        });
+      }
 
       function loadSt() {
         fetch('/api/status').then(r => r.json()).then(j => {

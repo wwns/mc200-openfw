@@ -530,6 +530,20 @@ static void handle_client(int cfd) {
         handle_get_config(cfd);
     } else if (strcmp(path, "/api/set") == 0) {
         handle_set_config(cfd, qs);
+    } else if (strcmp(path, "/api/r2_test") == 0) {
+        char bin[64], cmd[96], out[512] = {0};
+        snprintf(cmd, sizeof(cmd), "%s --test 2>&1", pick_bin("openfw_r2", bin, sizeof(bin)));
+        FILE *fp = popen(cmd, "r");
+        if (fp) {
+            size_t rn = fread(out, 1, sizeof(out) - 1, fp);
+            pclose(fp);
+            while (rn > 0 && (out[rn - 1] == '\n' || out[rn - 1] == '\r')) out[--rn] = '\0';
+        }
+        if (out[0] == '{') {
+            send_resp(cfd, "200 OK", "application/json", out, strlen(out));
+        } else {
+            send_resp(cfd, "500 Err", "application/json", "{\"ok\":false,\"error\":\"r2_test_exec_failed\"}", 41);
+        }
     } else if (strcmp(path, "/api/ptz") == 0) {
         int stop = get_param_int(qs, "stop", 0);
         int center = get_param_int(qs, "center", 0);
