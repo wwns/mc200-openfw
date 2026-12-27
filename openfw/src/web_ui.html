@@ -1207,11 +1207,22 @@
       function updatePrivacyBtn() {
         btnPrivacy.textContent = privacyOn ? 'Prywatność: ON' : 'Prywatność: OFF';
         btnPrivacy.classList.toggle('siren-on', privacyOn);
+        if (privacyOn) {
+          camImg.src = '';
+          liveDot.classList.add('off');
+          pausedBanner.querySelector('.paused-pill').textContent = 'Tryb Prywatny (ON) — brak obrazu';
+          pausedBanner.hidden = false;
+        } else {
+          pausedBanner.querySelector('.paused-pill').textContent = 'Podgląd wstrzymany (OFF)';
+          pausedBanner.hidden = previewOn;
+          liveDot.classList.toggle('off', !previewOn);
+          if (previewOn && !camImg.getAttribute('src')) startStream();
+        }
       }
       btnPrivacy.addEventListener('click', function () {
         privacyOn = !privacyOn;
         updatePrivacyBtn();
-        fetch('/api/set?privacy_mode=' + (privacyOn ? 1 : 0)).then(() => setTimeout(loadSt, 500));
+        fetch('/api/set?privacy_mode=' + (privacyOn ? 1 : 0)).then(() => setTimeout(loadSt, 600));
       });
       function updateSirenBtn() {
         btnSiren.textContent = sirenOn ? 'Syrena: ON' : 'Syrena: OFF';
@@ -1221,6 +1232,10 @@
         fetch('/api/siren?on=' + (sirenOn ? 0 : 1)).then(r => r.json()).then(j => {
           sirenOn = !!j.siren;
           updateSirenBtn();
+          if (j.privacy !== undefined && !!j.privacy !== privacyOn) {
+            privacyOn = !!j.privacy;
+            updatePrivacyBtn();
+          }
         });
       });
 
@@ -1403,6 +1418,10 @@
           document.getElementById('ev-val').textContent = String(j.ev);
           sirenOn = !!j.siren;
           updateSirenBtn();
+          if (j.privacy !== undefined && !!j.privacy !== privacyOn) {
+            privacyOn = !!j.privacy;
+            updatePrivacyBtn();
+          }
           const mv = document.getElementById('motion-val');
           const men = document.getElementById('motion_enable').checked;
           if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }

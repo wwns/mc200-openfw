@@ -627,6 +627,15 @@ static void* encoder_thread_fn(void*) {
         memset(&stream, 0, sizeof(stream));
         if (IMP_Encoder_GetStream(0, &stream, 1) < 0) continue;
 
+        if (g_privacy_mode) {
+            if (rec_fp) { fclose(rec_fp); rec_fp = nullptr; }
+            pthread_mutex_lock(&g_q_mutex);
+            g_nalu_queue.clear();
+            pthread_mutex_unlock(&g_q_mutex);
+            IMP_Encoder_ReleaseStream(0, &stream);
+            continue;
+        }
+
         struct timeval now;
         gettimeofday(&now, nullptr);
 
@@ -771,9 +780,17 @@ static void* jpeg_thread_fn(void*) {
                 }
             }
         }
+        static bool recv1_on = false;
+        if (g_privacy_mode) {
+            if (recv1_on) { IMP_Encoder_StopRecvPic(1); recv1_on = false; }
+            unlink("/dev/shm/live.jpg");
+            unlink("/tmp/snap.jpg");
+            g_snap_req = false;
+            usleep(100000);
+            continue;
+        }
         struct stat mst;
         bool mjpeg_want = (stat("/tmp/openfw_mjpeg_req", &mst) == 0 && (time(nullptr) - mst.st_mtime) <= 3);
-        static bool recv1_on = false;
 
         if (mjpeg_want && !recv1_on) {
             if (IMP_Encoder_StartRecvPic(1) == 0) recv1_on = true;
@@ -1053,7 +1070,7 @@ static void* audio_thread_fn(void*) {
         int samples = frm.len / 2;
         if (samples > 0 && frm.virAddr) {
             alaw_buf.resize((size_t)samples);
-            if (!g_mic_enable) {
+            if (!g_mic_enable || g_privacy_mode) {
                 memset(alaw_buf.data(), 0xD5, (size_t)samples); // G.711 A-law silence
             } else {
                 const int16_t* pcm = (const int16_t*)frm.virAddr;
@@ -1224,6 +1241,7 @@ static void* ivs_thread_fn(void*) {
     int prev_privacy = g_privacy_mode;
     bool scan_active = false;
     int scan_step = 0;
+    int scan_hit_cnt = 0;
     int64_t scan_step_end_ms = 0;
     bool track_lock = false;
     bool patrol_active = false;
@@ -1244,7 +1262,10 @@ static void* ivs_thread_fn(void*) {
             if (tilt_dir != 0) { ptz_stop(ptz_fd, 1); tilt_dir = 0; }
             if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
             if (g_privacy_mode) {
-                // Privacy ON: park Pan at center (178/340) and Tilt all the way down (0/70)
+                FILE* pf = fopen("/tmp/openfw_privacy", "w");
+                if (pf) { fprintf(pf, "1\n"); fclose(pf); }
+                unlink("/dev/shm/live.jpg");
+                unlink("/tmp/snap.jpg");
                 scan_active = false;
                 patrol_active = false;
                 track_lock = false;
@@ -1253,10 +1274,11 @@ static void* ivs_thread_fn(void*) {
                 ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
                 ptz_abs_frac(ptz_fd, 1, 0, 70, 440, 1);
             } else {
-                // Privacy OFF: lift Tilt to level (15/70), start 360° scan for motion
+                unlink("/tmp/openfw_privacy");
                 ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
                 scan_active = true;
                 scan_step = 0;
+                scan_hit_cnt = 0;
                 scan_step_end_ms = 0;
                 patrol_active = false;
                 track_lock = false;
@@ -1274,14 +1296,16 @@ static void* ivs_thread_fn(void*) {
         if (scan_active) {
             int64_t tms = now_ms();
             if (scan_step_end_ms == 0) {
-                static const int scan_angles[6] = { 0, 68, 136, 204, 272, 340 };
+                static const int scan_angles[6] = { 10, 75, 140, 205, 270, 330 };
                 if (scan_step < 6) {
                     ptz_abs_frac(ptz_fd, 0, scan_angles[scan_step], 340, 440, 1);
-                    ignore_until_ms = now_ms() + 300;
+                    scan_hit_cnt = 0;
+                    ignore_until_ms = now_ms() + 700;
                     scan_step_end_ms = ignore_until_ms + 700;
                 } else {
                     scan_active = false;
                     ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
+                    ignore_until_ms = now_ms() + 600;
                     patrol_active = true;
                     patrol_idx = 0;
                     next_patrol_ms = now_ms() + 1500;
@@ -1333,9 +1357,18 @@ static void* ivs_thread_fn(void*) {
 
             if (hits > 0) {
                 if (scan_active) {
-                    scan_active = false;
-                    track_lock = true;
+                    scan_hit_cnt++;
+                    if (scan_hit_cnt < 2) {
+                        hits = 0; // require 2 consecutive still-frame hits before locking
+                    } else {
+                        scan_active = false;
+                        track_lock = true;
+                    }
                 }
+            } else if (scan_active) {
+                scan_hit_cnt = 0;
+            }
+            if (hits > 0) {
                 if (g_motion_enable) {
                     if (now - last_motion_ts >= 2) motion_count++;
                     last_motion_ts = now;

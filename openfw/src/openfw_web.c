@@ -71,6 +71,10 @@ static void signal_rtsp(int sig) {
 }
 
 static void handle_snap(int fd) {
+    if (access("/tmp/openfw_privacy", F_OK) == 0) {
+        send_resp(fd, "403 Forbidden", "text/plain", "privacy", 7);
+        return;
+    }
     struct stat st_before;
     time_t old_sec = 0;
     long old_nsec = 0;
@@ -217,6 +221,10 @@ static void handle_rec_delete(int fd, const char *qs) {
 }
 
 static void handle_stream_mjpg(int fd) {
+    if (access("/tmp/openfw_privacy", F_OK) == 0) {
+        send_resp(fd, "403 Forbidden", "text/plain", "privacy", 7);
+        return;
+    }
     static const char hdr[] =
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
@@ -227,6 +235,7 @@ static void handle_stream_mjpg(int fd) {
     time_t last_touch = 0, last_sec = 0;
     long last_nsec = -1;
     while (g_running) {
+        if (access("/tmp/openfw_privacy", F_OK) == 0) break;
         time_t now = time(NULL);
         if (now != last_touch) {
             last_touch = now;
@@ -476,6 +485,7 @@ static void handle_client(int cfd) {
             fclose(nsf);
         }
         int siren_on = (access("/tmp/openfw_siren_on", F_OK) == 0) ? 1 : 0;
+        int privacy_on = (access("/tmp/openfw_privacy", F_OK) == 0) ? 1 : 0;
         int motion_on = 0;
         unsigned int motion_cnt = 0;
         FILE *msf = fopen("/tmp/openfw_motion_state", "r");
@@ -492,10 +502,10 @@ static void handle_client(int cfd) {
             }
             fclose(r2f);
         }
-        char out[420];
+        char out[460];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
-                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, motion_on, motion_cnt);
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
+                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, motion_on, motion_cnt);
         size_t pos = (size_t)ol;
         write_json_escaped(out, sizeof(out) - 4, &pos, r2_st);
         out[pos++] = '"';
