@@ -1,0 +1,7 @@
+name = "mc200-r2-viewer"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "mc200-nagrania"

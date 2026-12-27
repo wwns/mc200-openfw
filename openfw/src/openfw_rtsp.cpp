@@ -14,6 +14,7 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include "mp4_mux.h"
 
 extern "C" {
 #include <imp/imp_common.h>
@@ -686,7 +687,8 @@ static bool is_idr_stream(const IMPEncoderStream& stream) {
 }
 
 static void* encoder_thread_fn(void*) {
-    FILE* rec_fp = nullptr;
+    mp4_mux_t* rec_mp4 = nullptr;
+    std::vector<uint8_t> rec_frame;
     time_t rec_start = 0;
     mkdir("/tmp/sd/rec", 0755);
 
@@ -698,7 +700,7 @@ static void* encoder_thread_fn(void*) {
         if (IMP_Encoder_GetStream(0, &stream, 1) < 0) continue;
 
         if (g_privacy_mode) {
-            if (rec_fp) { fclose(rec_fp); rec_fp = nullptr; }
+            if (rec_mp4) { mp4_close(rec_mp4); rec_mp4 = nullptr; }
             pthread_mutex_lock(&g_q_mutex);
             g_nalu_queue.clear();
             pthread_mutex_unlock(&g_q_mutex);
@@ -717,28 +719,32 @@ static void* encoder_thread_fn(void*) {
         bool want_rec = sched_ok && (rmode == 1 || mot_ok);
         if (want_rec) {
             bool idr = is_idr_stream(stream);
-            if ((rec_fp == nullptr && idr) || (rec_fp != nullptr && (now.tv_sec - rec_start) >= g_sd_seg_sec && idr)) {
-                if (rec_fp) { fclose(rec_fp); rec_fp = nullptr; }
+            if ((rec_mp4 == nullptr && idr) || (rec_mp4 != nullptr && (now.tv_sec - rec_start) >= g_sd_seg_sec && idr)) {
+                if (rec_mp4) { mp4_close(rec_mp4); rec_mp4 = nullptr; }
                 rotate_sd_recordings();
                 time_t local_t = now.tv_sec + (time_t)tz_m * 60;
                 struct tm tm_now;
                 gmtime_r(&local_t, &tm_now);
                 char fname[128];
-                snprintf(fname, sizeof(fname), "/tmp/sd/rec/%s_%04d%02d%02d_%02d%02d%02d.h264",
+                snprintf(fname, sizeof(fname), "/tmp/sd/rec/%s_%04d%02d%02d_%02d%02d%02d.mp4",
                          (rmode == 2) ? "MOT" : "REC",
                          tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
                          tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
-                rec_fp = fopen(fname, "wb");
+                rec_mp4 = mp4_open(fname, (uint16_t)g_width, (uint16_t)g_height);
                 rec_start = now.tv_sec;
             }
-            if (rec_fp) {
+            if (rec_mp4) {
+                rec_frame.clear();
                 for (uint32_t i = 0; i < stream.packCount; ++i) {
-                    fwrite((const void*)(uintptr_t)stream.pack[i].virAddr, 1, stream.pack[i].length, rec_fp);
+                    const uint8_t* p = (const uint8_t*)(uintptr_t)stream.pack[i].virAddr;
+                    rec_frame.insert(rec_frame.end(), p, p + stream.pack[i].length);
                 }
+                uint64_t pts_us = (uint64_t)now.tv_sec * 1000000ULL + (uint64_t)now.tv_usec;
+                mp4_write_annexb_frame(rec_mp4, rec_frame.data(), (uint32_t)rec_frame.size(), pts_us);
             }
-        } else if (rec_fp) {
-            fclose(rec_fp);
-            rec_fp = nullptr;
+        } else if (rec_mp4) {
+            mp4_close(rec_mp4);
+            rec_mp4 = nullptr;
         }
 
         H264LiveSource* target = nullptr;
@@ -770,7 +776,7 @@ static void* encoder_thread_fn(void*) {
 
         IMP_Encoder_ReleaseStream(0, &stream);
     }
-    if (rec_fp) fclose(rec_fp);
+    if (rec_mp4) mp4_close(rec_mp4);
     return nullptr;
 }
 

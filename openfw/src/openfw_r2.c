@@ -544,7 +544,9 @@ int main(int argc, char **argv) {
                     snprintf(sub, sizeof(sub), "recordings/%s", ent->d_name);
                     build_obj_key(&cfg, sub, key, sizeof(key));
                     char err[96];
-                    int code = r2_put_file(&cfg, full, key, "video/h264", err, sizeof(err));
+                    size_t nlen = strlen(ent->d_name);
+                    const char *ctype = (nlen > 4 && strcmp(ent->d_name + nlen - 4, ".mp4") == 0) ? "video/mp4" : "video/h264";
+                    int code = r2_put_file(&cfg, full, key, ctype, err, sizeof(err));
                     if (code >= 200 && code < 300) {
                         mark_uploaded(ent->d_name);
                         if (cfg.delete_after_upload) unlink(full);

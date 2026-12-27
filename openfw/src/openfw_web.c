@@ -189,12 +189,14 @@ static void handle_rec_download(int fd, const char *name) {
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (sz < 0) { fclose(f); send_resp(fd, "500 Err", "text/plain", "err", 3); return; }
+    size_t nlen = strlen(name);
+    const char *ctype = (nlen > 4 && strcmp(name + nlen - 4, ".mp4") == 0) ? "video/mp4" : "application/octet-stream";
     char hdr[512];
     int hlen = snprintf(hdr, sizeof(hdr),
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n"
+                        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
                         "Content-Disposition: attachment; filename=\"%s\"\r\n"
                         "Content-Length: %ld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-                        name, sz);
+                        ctype, name, sz);
     if (send_all(fd, hdr, (size_t)hlen) == 0) {
         char buf[16384];
         size_t nr;
