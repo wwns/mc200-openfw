@@ -1159,26 +1159,29 @@ static int64_t now_ms() {
     return (int64_t)tv.tv_sec * 1000LL + (tv.tv_usec / 1000LL);
 }
 
-static void ptz_glide_rel(int ptz_fd, uint32_t motor_id, int deg, uint16_t speed) {
-    if (ptz_fd < 0 || deg == 0) return;
-    struct {
-        int16_t angle_range; uint16_t max_speed; int32_t total_steps;
-        int32_t phy_min; int32_t phy_max; int16_t end_angle;
-        int8_t fwd; uint8_t pad; uint32_t motor_id;
-    } cap;
-    memset(&cap, 0, sizeof(cap));
-    cap.motor_id = motor_id;
-    if (ioctl(ptz_fd, 0x4018de00, &cap) < 0 || cap.angle_range <= 0) return;
-    int32_t steps = (int32_t)(((int64_t)deg * cap.total_steps) / cap.angle_range);
+static void ptz_cont(int ptz_fd, uint32_t motor_id, int dir, uint16_t speed) {
+    if (ptz_fd < 0 || dir == 0) return;
     struct {
         uint32_t cmd; uint32_t flags; uint16_t speed; uint16_t pad1;
         int32_t delta_or_dir; uint32_t val4; uint32_t motor_id;
     } msg;
     memset(&msg, 0, sizeof(msg));
-    msg.cmd = 2; // rel
-    msg.flags = 0; // non-blocking so Pan + Tilt glide simultaneously
-    msg.speed = speed > cap.max_speed ? cap.max_speed : speed;
-    msg.delta_or_dir = steps;
+    msg.cmd = 0; // continuous
+    msg.flags = 0;
+    msg.speed = speed > 440 ? 440 : speed;
+    msg.delta_or_dir = (dir > 0) ? 1 : -1;
+    msg.motor_id = motor_id;
+    ioctl(ptz_fd, 0x8018de03, &msg);
+}
+
+static void ptz_stop(int ptz_fd, uint32_t motor_id) {
+    if (ptz_fd < 0) return;
+    struct {
+        uint32_t cmd; uint32_t flags; uint16_t speed; uint16_t pad1;
+        int32_t delta_or_dir; uint32_t val4; uint32_t motor_id;
+    } msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.cmd = 3; // stop
     msg.motor_id = motor_id;
     ioctl(ptz_fd, 0x8018de03, &msg);
 }
@@ -1186,7 +1189,9 @@ static void ptz_glide_rel(int ptz_fd, uint32_t motor_id, int deg, uint16_t speed
 static void* ivs_thread_fn(void*) {
     unsigned int motion_count = 0;
     time_t last_motion_ts = 0;
-    int64_t cooldown_until_ms = 0;
+    int64_t ignore_until_ms = 0;
+    int pan_dir = 0, tilt_dir = 0;
+    int64_t pan_stop_ms = 0, tilt_stop_ms = 0;
     bool auto_siren_active = false;
     int ptz_fd = open("/dev/tmi8150b", O_RDWR);
 
@@ -1198,6 +1203,8 @@ static void* ivs_thread_fn(void*) {
             IMP_IVS_SetParam(0, &mparam);
         }
         if (!g_motion_enable && !g_target_track) {
+            if (pan_dir != 0) { ptz_stop(ptz_fd, 0); pan_dir = 0; }
+            if (tilt_dir != 0) { ptz_stop(ptz_fd, 1); tilt_dir = 0; }
             if (auto_siren_active) {
                 unlink("/tmp/openfw_siren_on");
                 auto_siren_active = false;
@@ -1207,7 +1214,12 @@ static void* ivs_thread_fn(void*) {
             usleep(250000);
             continue;
         }
-        if (IMP_IVS_PollingResult(0, 300) != 0) continue;
+        if (IMP_IVS_PollingResult(0, 150) != 0) {
+            int64_t tms = now_ms();
+            if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
+            if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
+            continue;
+        }
         IMP_IVS_MoveOutput* out = nullptr;
         if (IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
             time_t now = time(nullptr);
@@ -1216,7 +1228,7 @@ static void* ivs_thread_fn(void*) {
             if (roi_cnt > 36) roi_cnt = 36;
             int hits = 0;
             double sum_x = 0.0, sum_y = 0.0;
-            if (tms >= cooldown_until_ms) {
+            if (tms >= ignore_until_ms) {
                 for (int i = 0; i < roi_cnt; ++i) {
                     if (out->retRoi[i]) {
                         hits++;
@@ -1243,26 +1255,38 @@ static void* ivs_thread_fn(void*) {
                     double avg_y = sum_y / hits;
                     double dx = 0.5 - avg_x; // +left, -right
                     double dy = 0.5 - avg_y; // +up, -down
-                    int moved = 0;
-                    if (fabs(dx) > 0.08) {
-                        int deg_x = (int)(dx * 38.0);
-                        if (deg_x > 0 && deg_x < 4) deg_x = 4;
-                        if (deg_x < 0 && deg_x > -4) deg_x = -4;
-                        uint16_t spd_x = (fabs(dx) > 0.22) ? 440 : 300;
-                        ptz_glide_rel(ptz_fd, 0, deg_x, spd_x);
-                        moved = 1;
+                    int want_pan = (dx > 0.09) ? 1 : (dx < -0.09 ? -1 : 0);
+                    int want_tilt = (dy > 0.12) ? 1 : (dy < -0.12 ? -1 : 0);
+
+                    if (want_pan != 0) {
+                        uint16_t spd_x = (fabs(dx) > 0.22) ? 440 : 320;
+                        if (pan_dir != want_pan) {
+                            ptz_cont(ptz_fd, 0, want_pan, spd_x);
+                            pan_dir = want_pan;
+                        }
+                        pan_stop_ms = tms + 280;
+                    } else if (pan_dir != 0) {
+                        ptz_stop(ptz_fd, 0);
+                        pan_dir = 0;
+                        ignore_until_ms = tms + 220;
                     }
-                    if (fabs(dy) > 0.11) {
-                        int deg_y = (int)(dy * 20.0);
-                        if (deg_y > 0 && deg_y < 3) deg_y = 3;
-                        if (deg_y < 0 && deg_y > -3) deg_y = -3;
-                        uint16_t spd_y = (fabs(dy) > 0.25) ? 400 : 260;
-                        ptz_glide_rel(ptz_fd, 1, deg_y, spd_y);
-                        moved = 1;
+
+                    if (want_tilt != 0) {
+                        uint16_t spd_y = (fabs(dy) > 0.25) ? 380 : 260;
+                        if (tilt_dir != want_tilt) {
+                            ptz_cont(ptz_fd, 1, want_tilt, spd_y);
+                            tilt_dir = want_tilt;
+                        }
+                        tilt_stop_ms = tms + 220;
+                    } else if (tilt_dir != 0) {
+                        ptz_stop(ptz_fd, 1);
+                        tilt_dir = 0;
+                        ignore_until_ms = tms + 220;
                     }
-                    if (moved) cooldown_until_ms = now_ms() + 260;
                 }
             }
+            if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
+            if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
 
             int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
             if (!active && auto_siren_active) {
@@ -1273,6 +1297,8 @@ static void* ivs_thread_fn(void*) {
             if (mf) { fprintf(mf, "motion=%d count=%u last_ts=%ld\n", active, motion_count, (long)last_motion_ts); fclose(mf); }
         }
     }
+    if (pan_dir != 0) ptz_stop(ptz_fd, 0);
+    if (tilt_dir != 0) ptz_stop(ptz_fd, 1);
     if (ptz_fd >= 0) close(ptz_fd);
     return nullptr;
 }
