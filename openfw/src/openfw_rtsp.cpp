@@ -21,6 +21,8 @@ extern "C" {
 #include <imp/imp_framesource.h>
 #include <imp/imp_encoder.h>
 #include <imp/imp_audio.h>
+#include <imp/imp_ivs.h>
+#include <imp/imp_ivs_move.h>
 }
 
 #include <liveMedia.hh>
@@ -67,6 +69,10 @@ static int g_mic_enable = 1;
 static int g_mic_vol = 75;
 static int g_spk_vol = 85;
 static int g_siren_type = 0; // 0=Siren.g711, 1=Red_Alert.g711, 2=Emergency.g711, 3=motion_deteck_alarm.g711, 4=DualTone
+static int g_motion_enable = 0;
+static int g_motion_sense = 2;
+static int g_motion_siren = 0;
+static int g_mz_x1 = 0, g_mz_y1 = 0, g_mz_x2 = 100, g_mz_y2 = 100;
 static int g_sd_rec_enable = 1;
 static int g_sd_seg_sec = 60;
 static int g_sd_keep_free_mb = 500;
@@ -103,6 +109,15 @@ static void load_config(const char* path) {
         else if (strcmp(k, "mic_vol") == 0) g_mic_vol = atoi(v);
         else if (strcmp(k, "spk_vol") == 0) g_spk_vol = atoi(v);
         else if (strcmp(k, "siren_type") == 0) g_siren_type = atoi(v);
+        else if (strcmp(k, "motion_enable") == 0) g_motion_enable = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "motion_sense") == 0) g_motion_sense = atoi(v);
+        else if (strcmp(k, "motion_siren") == 0) g_motion_siren = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "motion_zone") == 0) {
+            int x1 = 0, y1 = 0, x2 = 100, y2 = 100;
+            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
+                g_mz_x1 = x1; g_mz_y1 = y1; g_mz_x2 = x2; g_mz_y2 = y2;
+            }
+        }
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
         else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
         else if (strcmp(k, "sd_keep_free_mb") == 0) g_sd_keep_free_mb = atoi(v);
@@ -114,6 +129,12 @@ static void load_config(const char* path) {
     if (g_mic_vol < 0) g_mic_vol = 0; if (g_mic_vol > 100) g_mic_vol = 100;
     if (g_spk_vol < 0) g_spk_vol = 0; if (g_spk_vol > 100) g_spk_vol = 100;
     if (g_siren_type < 0 || g_siren_type > 4) g_siren_type = 0;
+    if (g_motion_sense < 0) g_motion_sense = 0;
+    if (g_motion_sense > 4) g_motion_sense = 4;
+    if (g_mz_x1 < 0) g_mz_x1 = 0; if (g_mz_x1 > 95) g_mz_x1 = 95;
+    if (g_mz_y1 < 0) g_mz_y1 = 0; if (g_mz_y1 > 95) g_mz_y1 = 95;
+    if (g_mz_x2 <= g_mz_x1) g_mz_x2 = g_mz_x1 + 5; if (g_mz_x2 > 100) g_mz_x2 = 100;
+    if (g_mz_y2 <= g_mz_y1) g_mz_y2 = g_mz_y1 + 5; if (g_mz_y2 > 100) g_mz_y2 = 100;
     if (g_sd_seg_sec < 10) g_sd_seg_sec = 60;
     if (g_sd_keep_free_mb < 100) g_sd_keep_free_mb = 500;
 }
@@ -216,6 +237,40 @@ static std::deque<NaluPacket> g_audio_queue;
 static PcmaLiveSource* g_active_audio_source = nullptr;
 static EventTriggerId g_audio_trigger_id = 0;
 static bool g_audio_ok = false;
+static bool g_ivs_ok = false;
+static IMPIVSInterface* g_ivs_iface = nullptr;
+static volatile bool g_ivs_reload = false;
+
+struct StockMoveParam {
+    int sense[IMP_IVS_MOVE_MAX_ROI_CNT];
+    int skipFrameCnt;
+    IMPFrameInfo frameInfo;
+    uint8_t frameInfo_extra[8];
+    IMPRect roiRect[IMP_IVS_MOVE_MAX_ROI_CNT];
+    int roiRectCnt;
+};
+static_assert(sizeof(StockMoveParam) == 1112, "StockMoveParam must be 1112 bytes");
+
+static void build_ivs_param(StockMoveParam* p) {
+    memset(p, 0, sizeof(*p));
+    p->skipFrameCnt = 5;
+    p->frameInfo.width = 640;
+    p->frameInfo.height = 360;
+    p->roiRectCnt = 1;
+    p->sense[0] = g_motion_sense;
+    int x1 = (g_mz_x1 * 640) / 100;
+    int y1 = (g_mz_y1 * 360) / 100;
+    int x2 = (g_mz_x2 * 640) / 100;
+    int y2 = (g_mz_y2 * 360) / 100;
+    if (x2 - x1 < 16) x2 = (x1 + 16 <= 639) ? x1 + 16 : 639;
+    if (y2 - y1 < 16) y2 = (y1 + 16 <= 359) ? y1 + 16 : 359;
+    if (x2 >= 640) x2 = 639;
+    if (y2 >= 360) y2 = 359;
+    p->roiRect[0].p0.x = x1;
+    p->roiRect[0].p0.y = y1;
+    p->roiRect[0].p1.x = x2;
+    p->roiRect[0].p1.y = y2;
+}
 
 static uint8_t linear2alaw(int16_t pcm_val) {
     int pcm = pcm_val;
@@ -621,6 +676,7 @@ static void* jpeg_thread_fn(void*) {
                 apply_night_hw(g_effective_night, compute_ir_led(g_effective_night), last_ev);
             }
             apply_isp_settings();
+            g_ivs_reload = true;
             if (g_audio_ok) {
                 IMP_AI_SetVol(0, 0, g_mic_vol);
                 IMP_AI_SetVolMute(0, 0, g_mic_enable ? 0 : 1);
@@ -838,10 +894,58 @@ static int init_imp() {
             }
         }
     }
+    // Channel 2: 640x360 IVS Motion Detection
+    IMPFSChnAttr fs2;
+    memset(&fs2, 0, sizeof(fs2));
+    fs2.pixFmt = PIX_FMT_NV12;
+    fs2.outFrmRateNum = 10;
+    fs2.outFrmRateDen = 1;
+    fs2.nrVBs = 1;
+    fs2.type = FS_PHY_CHANNEL;
+    fs2.picWidth = 640;
+    fs2.picHeight = 360;
+    fs2.scaler.enable = 1;
+    fs2.scaler.outwidth = 640;
+    fs2.scaler.outheight = 360;
+    if (IMP_FrameSource_CreateChn(2, &fs2) == 0 && IMP_FrameSource_SetChnAttr(2, &fs2) == 0) {
+        if (IMP_IVS_CreateGroup(0) == 0) {
+            StockMoveParam mparam;
+            build_ivs_param(&mparam);
+            g_ivs_iface = IMP_IVS_CreateMoveInterface((IMP_IVS_MoveParam*)&mparam);
+            if (g_ivs_iface && IMP_IVS_CreateChn(0, g_ivs_iface) == 0 && IMP_IVS_RegisterChn(0, 0) == 0) {
+                IMPCell fs2_cell = {DEV_ID_FS, 2, 0};
+                IMPCell ivs_cell = {DEV_ID_IVS, 0, 0};
+                if (IMP_System_Bind(&fs2_cell, &ivs_cell) == 0 &&
+                    IMP_FrameSource_EnableChn(2) == 0 &&
+                    IMP_IVS_StartRecvPic(0) == 0) {
+                    g_ivs_ok = true;
+                    printf("[openfw_rtsp] IVS Motion enabled (640x360, sense=%d, zone=%d,%d,%d,%d).\n",
+                           g_motion_sense, g_mz_x1, g_mz_y1, g_mz_x2, g_mz_y2);
+                    fflush(stdout);
+                }
+            }
+        }
+    }
+    if (!g_ivs_ok) {
+        fprintf(stderr, "[openfw_rtsp] IVS Motion init skipped/failed.\n");
+    }
     return 0;
 }
 
 static void deinit_imp() {
+    if (g_ivs_ok) {
+        IMP_IVS_StopRecvPic(0);
+        IMP_FrameSource_DisableChn(2);
+        IMPCell fs2_cell = {DEV_ID_FS, 2, 0};
+        IMPCell ivs_cell = {DEV_ID_IVS, 0, 0};
+        IMP_System_UnBind(&fs2_cell, &ivs_cell);
+        IMP_IVS_UnRegisterChn(0);
+        IMP_IVS_DestroyChn(0);
+        if (g_ivs_iface) IMP_IVS_DestroyMoveInterface(g_ivs_iface);
+        IMP_IVS_DestroyGroup(0);
+        IMP_FrameSource_DestroyChn(2);
+        g_ivs_ok = false;
+    }
     IMP_Encoder_StopRecvPic(1);
     IMP_FrameSource_DisableChn(1);
     IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
@@ -1010,6 +1114,53 @@ static void* siren_thread_fn(void*) {
     return nullptr;
 }
 
+static void* ivs_thread_fn(void*) {
+    unsigned int motion_count = 0;
+    time_t last_motion_ts = 0;
+    bool auto_siren_active = false;
+    while (g_running && g_ivs_ok) {
+        if (g_ivs_reload) {
+            g_ivs_reload = false;
+            StockMoveParam mparam;
+            build_ivs_param(&mparam);
+            IMP_IVS_SetParam(0, &mparam);
+        }
+        if (!g_motion_enable) {
+            if (auto_siren_active) {
+                unlink("/tmp/openfw_siren_on");
+                auto_siren_active = false;
+            }
+            FILE* mf = fopen("/tmp/openfw_motion_state", "w");
+            if (mf) { fprintf(mf, "motion=0 count=%u last_ts=%ld\n", motion_count, (long)last_motion_ts); fclose(mf); }
+            usleep(250000);
+            continue;
+        }
+        if (IMP_IVS_PollingResult(0, 300) != 0) continue;
+        IMP_IVS_MoveOutput* out = nullptr;
+        if (IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
+            time_t now = time(nullptr);
+            if (out->retRoi[0]) {
+                if (now - last_motion_ts >= 2) motion_count++;
+                last_motion_ts = now;
+                if (g_motion_siren && !auto_siren_active) {
+                    FILE* sf = fopen("/tmp/openfw_siren_on", "w");
+                    if (sf) { fprintf(sf, "1\n"); fclose(sf); }
+                    auto_siren_active = true;
+                }
+            }
+            IMP_IVS_ReleaseResult(0, (void*)out);
+            int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
+            if (!active && auto_siren_active) {
+                unlink("/tmp/openfw_siren_on");
+                auto_siren_active = false;
+            }
+            FILE* mf = fopen("/tmp/openfw_motion_state", "w");
+            if (mf) { fprintf(mf, "motion=%d count=%u last_ts=%ld\n", active, motion_count, (long)last_motion_ts); fclose(mf); }
+        }
+    }
+    return nullptr;
+}
+
 int main(int argc, char** argv) {
     load_config("/tmp/sd/openfw.conf");
     int opt;
@@ -1069,11 +1220,12 @@ int main(int argc, char** argv) {
     fflush(stdout);
     delete[] url;
 
-    pthread_t enc_tid, jpg_tid, aud_tid, sir_tid;
+    pthread_t enc_tid, jpg_tid, aud_tid, sir_tid, ivs_tid;
     pthread_create(&enc_tid, nullptr, encoder_thread_fn, nullptr);
     pthread_create(&jpg_tid, nullptr, jpeg_thread_fn, nullptr);
     if (g_audio_ok) pthread_create(&aud_tid, nullptr, audio_thread_fn, nullptr);
     pthread_create(&sir_tid, nullptr, siren_thread_fn, nullptr);
+    if (g_ivs_ok) pthread_create(&ivs_tid, nullptr, ivs_thread_fn, nullptr);
 
     g_scheduler->doEventLoop(&g_watch_loop);
 
@@ -1083,6 +1235,7 @@ int main(int argc, char** argv) {
     pthread_join(jpg_tid, nullptr);
     if (g_audio_ok) pthread_join(aud_tid, nullptr);
     pthread_join(sir_tid, nullptr);
+    if (g_ivs_ok) pthread_join(ivs_tid, nullptr);
     Medium::close(rtspServer);
     env->reclaim();
     delete g_scheduler;

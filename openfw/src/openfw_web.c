@@ -362,10 +362,17 @@ static void handle_client(int cfd) {
             fclose(nsf);
         }
         int siren_on = (access("/tmp/openfw_siren_on", F_OK) == 0) ? 1 : 0;
-        char out[240];
+        int motion_on = 0;
+        unsigned int motion_cnt = 0;
+        FILE *msf = fopen("/tmp/openfw_motion_state", "r");
+        if (msf) {
+            if (fscanf(msf, "motion=%d count=%u", &motion_on, &motion_cnt) < 1) {}
+            fclose(msf);
+        }
+        char out[280];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d}",
-                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on);
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"motion\":%d,\"motion_count\":%u}",
+                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, motion_on, motion_cnt);
         send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
     } else {
         send_resp(cfd, "404 Not Found", "text/plain", "not found", 9);

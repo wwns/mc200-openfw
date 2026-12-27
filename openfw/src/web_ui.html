@@ -767,6 +767,7 @@
         <div class="stat-pill"><span class="stat-label">Tryb:</span><span class="stat-val success" id="topbar-mode">--</span></div>
         <div class="stat-pill"><span class="stat-label">IR LED:</span><span class="stat-val warning" id="topbar-ir">--</span></div>
         <div class="stat-pill"><span class="stat-label">EV:</span><span class="stat-val" id="ev-val">--</span></div>
+        <div class="stat-pill"><span class="stat-label">Ruch:</span><span class="stat-val" id="motion-val">OFF</span></div>
         <button class="rtsp-btn" type="button" id="copy-rtsp" title="Kopiuj adres RTSP">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           <span id="rtsp-label">rtsp://camera/ch0</span>
@@ -789,6 +790,7 @@
 
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
             <img id="cam" src="/stream.mjpg" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
+            <div id="zone-box" hidden style="position:absolute;border:2px dashed #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;"></div>
           </div>
 
           <div class="paused-banner" id="paused-banner" hidden>
@@ -848,8 +850,9 @@
         <!-- 4 & 5. Tabbed Settings -->
         <section class="card" aria-label="Konfiguracja kamery">
           <div class="tabs-nav" role="tablist">
-            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="cam">Ustawienia kamery i audio</button>
-            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="r2">SD i Cloudflare R2</button>
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="cam">Kamera i audio</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="ivs">Detekcja ruchu</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="r2">SD i R2</button>
           </div>
 
           <!-- Tab 1: Ustawienia kamery i audio -->
@@ -949,6 +952,44 @@
             </div>
           </div>
 
+          <!-- Tab 3: Detekcja ruchu (IMP_IVS_Move) -->
+          <div class="tab-panel" id="panel-ivs" hidden>
+            <div class="toggles-row">
+              <label class="toggle-chip"><span>Detekcja ruchu</span><input type="checkbox" id="motion_enable"></label>
+              <label class="toggle-chip"><span>Syrena przy ruchu</span><input type="checkbox" id="motion_siren"></label>
+              <label class="toggle-chip"><span>Pokaż strefę</span><input type="checkbox" id="show_zone" checked></label>
+            </div>
+            <div class="sliders-grid">
+              <div class="control-row" style="grid-column:1 / -1;">
+                <div class="control-header"><span class="control-label">Czułość detekcji (0-4)</span><span class="control-val" id="val-msense">2</span></div>
+                <input type="range" id="motion_sense" min="0" max="4" value="2" data-bind="val-msense">
+              </div>
+            </div>
+            <div class="fields-grid">
+              <div>
+                <label class="field-label" for="mz_x1">Strefa X1 (%)</label>
+                <input type="number" id="mz_x1" value="0" min="0" max="95">
+              </div>
+              <div>
+                <label class="field-label" for="mz_y1">Strefa Y1 (%)</label>
+                <input type="number" id="mz_y1" value="0" min="0" max="95">
+              </div>
+              <div>
+                <label class="field-label" for="mz_x2">Strefa X2 (%)</label>
+                <input type="number" id="mz_x2" value="100" min="5" max="100">
+              </div>
+              <div>
+                <label class="field-label" for="mz_y2">Strefa Y2 (%)</label>
+                <input type="number" id="mz_y2" value="100" min="5" max="100">
+              </div>
+            </div>
+            <div class="panel-footer">
+              <button type="button" class="btn" id="btn-full-zone">Cały kadr</button>
+              <span class="save-status" id="status-ivs">Zapisano i zastosowano</span>
+              <button type="button" class="btn btn-primary" data-save="status-ivs">Zapisz i zastosuj</button>
+            </div>
+          </div>
+
           <!-- Tab 2: SD i Cloudflare R2 -->
           <div class="tab-panel" id="panel-r2" hidden>
             <div class="toggles-row">
@@ -1012,6 +1053,7 @@
 
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
+                    'motion_enable', 'motion_sense', 'motion_siren',
                     'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
                     'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
 
@@ -1103,6 +1145,11 @@
         fetch('/api/siren?on=' + (sirenOn ? 0 : 1)).then(r => r.json()).then(j => {
           sirenOn = !!j.siren;
           updateSirenBtn();
+          const mv = document.getElementById('motion-val');
+          const men = document.getElementById('motion_enable').checked;
+          if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }
+          else if (j.motion) { mv.textContent = 'WYKRYTO! (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val warning'; }
+          else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
         });
       });
 
@@ -1120,10 +1167,39 @@
         });
       });
 
-      // Tabs
+      // Tabs & Zone overlay
       const tabBtns = document.querySelectorAll('.tab-btn');
       const panelCam = document.getElementById('panel-cam');
+      const panelIvs = document.getElementById('panel-ivs');
       const panelR2 = document.getElementById('panel-r2');
+      const zoneBox = document.getElementById('zone-box');
+      const showZoneChk = document.getElementById('show_zone');
+      let activeTab = 'cam';
+
+      function updateZoneBox() {
+        const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_x1').value, 10) || 0));
+        const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_y1').value, 10) || 0));
+        const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById('mz_x2').value, 10) || 100));
+        const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById('mz_y2').value, 10) || 100));
+        zoneBox.style.left = x1 + '%';
+        zoneBox.style.top = y1 + '%';
+        zoneBox.style.width = (x2 - x1) + '%';
+        zoneBox.style.height = (y2 - y1) + '%';
+        zoneBox.hidden = !(activeTab === 'ivs' && showZoneChk.checked);
+      }
+
+      ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2'].forEach(function (id) {
+        document.getElementById(id).addEventListener('input', updateZoneBox);
+      });
+      showZoneChk.addEventListener('change', updateZoneBox);
+      document.getElementById('btn-full-zone').addEventListener('click', function () {
+        document.getElementById('mz_x1').value = 0;
+        document.getElementById('mz_y1').value = 0;
+        document.getElementById('mz_x2').value = 100;
+        document.getElementById('mz_y2').value = 100;
+        updateZoneBox();
+      });
+
       tabBtns.forEach(function (btn) {
         btn.addEventListener('click', function () {
           tabBtns.forEach(function (b) {
@@ -1132,9 +1208,11 @@
           });
           this.classList.add('active');
           this.setAttribute('aria-selected', 'true');
-          const t = this.getAttribute('data-tab');
-          panelCam.hidden = t !== 'cam';
-          panelR2.hidden = t !== 'r2';
+          activeTab = this.getAttribute('data-tab');
+          panelCam.hidden = activeTab !== 'cam';
+          panelIvs.hidden = activeTab !== 'ivs';
+          panelR2.hidden = activeTab !== 'r2';
+          updateZoneBox();
         });
       });
 
@@ -1155,6 +1233,16 @@
             const bind = el.getAttribute('data-bind');
             if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
           });
+          if (c.motion_zone) {
+            const parts = String(c.motion_zone).split(',');
+            if (parts.length === 4) {
+              document.getElementById('mz_x1').value = parts[0];
+              document.getElementById('mz_y1').value = parts[1];
+              document.getElementById('mz_x2').value = parts[2];
+              document.getElementById('mz_y2').value = parts[3];
+            }
+          }
+          updateZoneBox();
           updateModeBtns(String(c.night_mode || '2'));
           const fpsEl = document.getElementById('fps');
           const brEl = document.getElementById('bitrate');
@@ -1171,6 +1259,12 @@
           if (!el) return;
           p.set(k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
         });
+        p.set('motion_zone', [
+          document.getElementById('mz_x1').value || '0',
+          document.getElementById('mz_y1').value || '0',
+          document.getElementById('mz_x2').value || '100',
+          document.getElementById('mz_y2').value || '100'
+        ].join(','));
         fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
           const el = document.getElementById(statusId || 'status-cam');
           if (el) {
@@ -1201,6 +1295,11 @@
           document.getElementById('ev-val').textContent = String(j.ev);
           sirenOn = !!j.siren;
           updateSirenBtn();
+          const mv = document.getElementById('motion-val');
+          const men = document.getElementById('motion_enable').checked;
+          if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }
+          else if (j.motion) { mv.textContent = 'WYKRYTO! (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val warning'; }
+          else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
         });
       }
 
@@ -1216,7 +1315,7 @@
 
       loadSt();
       loadCfg();
-      setInterval(loadSt, 5000);
+      setInterval(loadSt, 2000);
     })();
   </script>
 </body>
