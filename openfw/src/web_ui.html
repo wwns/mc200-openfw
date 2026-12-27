@@ -1249,6 +1249,7 @@
       });
 
       // PTZ Pad
+      const ptzReadout = document.getElementById('ptz-readout');
       const ptzLast = document.getElementById('ptz-last-action');
       document.querySelectorAll('[data-ptz]').forEach(function (btn) {
         btn.addEventListener('click', function () {
