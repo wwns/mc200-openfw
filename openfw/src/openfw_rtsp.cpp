@@ -273,6 +273,13 @@ static_assert(sizeof(StockMoveParam) == 1112, "StockMoveParam must be 1112 bytes
 static double g_roi_cx[36];
 static double g_roi_cy[36];
 
+static double proj_coord(double pct, double f, double d_deg) {
+    double a = atan((pct - 50.0) / f) + d_deg * 3.14159265358979323846 / 180.0;
+    if (a <= -1.35) return -500.0;
+    if (a >= 1.35) return 600.0;
+    return 50.0 + f * tan(a);
+}
+
 static void build_ivs_param_at(StockMoveParam* p, int cur_pan, int cur_tilt) {
     memset(p, 0, sizeof(*p));
     p->skipFrameCnt = 1;
@@ -280,12 +287,12 @@ static void build_ivs_param_at(StockMoveParam* p, int cur_pan, int cur_tilt) {
     p->frameInfo.height = 360;
     int idx = 0;
     for (int z = 0; z < g_mz_cnt && z < 3; ++z) {
-        double sx = ((double)(cur_pan - g_mz[z][4]) / 85.3) * 100.0;
-        double sy = ((double)(cur_tilt - g_mz[z][5]) / 48.0) * 100.0;
-        int p1x = (int)(g_mz[z][0] + sx + 0.5);
-        int p1y = (int)(g_mz[z][1] + sy + 0.5);
-        int p2x = (int)(g_mz[z][2] + sx + 0.5);
-        int p2y = (int)(g_mz[z][3] + sy + 0.5);
+        double dp = (double)(cur_pan - g_mz[z][4]);
+        double dt = (double)(cur_tilt - g_mz[z][5]);
+        int p1x = (int)(proj_coord(g_mz[z][0], 70.0, dp) + 0.5);
+        int p1y = (int)(proj_coord(g_mz[z][1], 124.4, dt) + 0.5);
+        int p2x = (int)(proj_coord(g_mz[z][2], 70.0, dp) + 0.5);
+        int p2y = (int)(proj_coord(g_mz[z][3], 124.4, dt) + 0.5);
         if (p2x <= 2 || p1x >= 98 || p2y <= 2 || p1y >= 98) continue; // off-screen
         if (p1x < 0) p1x = 0; if (p1y < 0) p1y = 0;
         if (p2x > 100) p2x = 100; if (p2y > 100) p2y = 100;
@@ -1472,7 +1479,7 @@ static void* ivs_thread_fn(void*) {
                 } else {
                     int zi = patrol_idx % g_mz_cnt;
                     int zcx = (g_mz[zi][0] + g_mz[zi][2]) / 2; // 0..100
-                    pan_deg = g_mz[zi][4] + ((50 - zcx) * 85) / 100;
+                    pan_deg = g_mz[zi][4] + (int)(atan((50.0 - zcx) / 70.0) * 180.0 / 3.14159265358979323846);
                     if (pan_deg < 10) pan_deg = 10;
                     if (pan_deg > 330) pan_deg = 330;
                     patrol_idx = (patrol_idx + 1) % g_mz_cnt;
