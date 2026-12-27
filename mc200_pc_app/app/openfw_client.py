@@ -117,7 +117,7 @@ class OpenFWClient:
         return self._get_json("/api/rec_del", {"name": name})
 
     def download_recording(self, name: str, dest: Path) -> int:
-        url = self.base_url() + "/rec/" + urllib.parse.quote(name)
+        url = self.base_url() + "/rec/" + urllib.parse.quote(name, safe="")
         req = urllib.request.Request(url)
         total = 0
         with urllib.request.urlopen(req, timeout=60.0) as resp, dest.open("wb") as out:

@@ -1,14 +1,16 @@
-"""PySide6 OpenFW Control, Live MJPEG, World-Anchored Zones, PTZ, and SD/R2 Panel."""
+"""PySide6 OpenFW Control, Large Left MJPEG Video, RTSP PCMA Audio, Zones, PTZ, and SD/R2."""
 
 from __future__ import annotations
 
 import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QTableWidget,
@@ -31,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .openfw_audio import RtspPcmaAudioClient
 from .openfw_client import OpenFWClient, parse_zone_tuple, project_zone_rect
 
 
@@ -42,18 +46,20 @@ ZONE_COLORS = [
 
 
 class OpenFWVideoWidget(QWidget):
-    """Live MJPEG canvas with 1x-9x digital zoom, pan, and drag-to-draw world-anchored zones."""
+    """Large live MJPEG canvas with 1x-9x digital zoom, pan, and world-anchored zone drawing."""
 
     zone_drawn = Signal(int, int, int, int)
     zoom_changed = Signal(float)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(420, 240)
+        self.setMinimumSize(320, 200)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.setMouseTracking(True)
+        self._image: Optional[QImage] = None
         self._pixmap: Optional[QPixmap] = None
         self._privacy = False
-        self._status_text = "OpenFW: rozłączony (wpisz IP i kliknij Połącz)"
+        self._status_text = "Tryb OpenFW (:80) — kliknij Połącz, aby uruchomić podgląd"
 
         self.zoom = 1.0
         self.pan_x = 0.0
@@ -74,9 +80,13 @@ class OpenFWVideoWidget(QWidget):
         self._drawing_zone = False
         self._draw_p0 = (0, 0)
 
+    def current_image(self) -> Optional[QImage]:
+        return self._image
+
     def set_frame(self, jpeg_bytes: bytes) -> None:
         img = QImage.fromData(jpeg_bytes, "JPG")
         if not img.isNull():
+            self._image = img
             self._pixmap = QPixmap.fromImage(img)
             self._privacy = False
             self.update()
@@ -203,8 +213,55 @@ class OpenFWVideoWidget(QWidget):
                 painter.drawText(rx + 6, ry + 16, str(i + 1))
 
 
+class OpenFWVideoPane(QWidget):
+    """Left-pane container for OpenFW: large video, zoom, RTSP audio mute/vol, snapshot, telemetry."""
+
+    def __init__(self, video: OpenFWVideoWidget, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.video = video
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(6)
+        lay.addWidget(self.video, stretch=1)
+
+        # Zoom + Snapshot + Audio row
+        bar1 = QHBoxLayout()
+        self.lbl_zoom = QLabel("Zoom: 1.0x")
+        self.slider_zoom = QSlider(Qt.Horizontal)
+        self.slider_zoom.setRange(10, 90)
+        self.slider_zoom.setValue(10)
+        self.btn_zreset = QPushButton("Reset 1x")
+        self.btn_zreset.setProperty("secondary", True)
+        self.btn_snap = QPushButton("Snapshot PNG")
+        self.btn_snap.setProperty("secondary", True)
+        self.btn_mute = QPushButton("Dźwięk: ON")
+        self.btn_mute.setProperty("activeToggle", True)
+        self.slider_pc_vol = QSlider(Qt.Horizontal)
+        self.slider_pc_vol.setRange(0, 100)
+        self.slider_pc_vol.setValue(85)
+        self.slider_pc_vol.setMaximumWidth(90)
+
+        bar1.addWidget(self.lbl_zoom)
+        bar1.addWidget(self.slider_zoom, stretch=1)
+        bar1.addWidget(self.btn_zreset)
+        bar1.addWidget(self.btn_snap)
+        bar1.addWidget(self.btn_mute)
+        bar1.addWidget(self.slider_pc_vol)
+        lay.addLayout(bar1)
+
+        # Telemetry + Audio/Motion status row
+        bar2 = QHBoxLayout()
+        self.lbl_telem = QLabel("PAN 178° / TILT 15° | RAM: - | SD: - | R2: OFF")
+        self.lbl_telem.setStyleSheet("color:#94a3b8; font-family:Consolas,monospace; font-size:12px;")
+        self.lbl_msg = QLabel("")
+        self.lbl_msg.setStyleSheet("color:#38bdf8; font-size:12px;")
+        bar2.addWidget(self.lbl_telem, stretch=1)
+        bar2.addWidget(self.lbl_msg)
+        lay.addLayout(bar2)
+
+
 class OpenFWPanel(QWidget):
-    """Full OpenFW :80 control tab for mc200_pc_app."""
+    """Right-hand OpenFW :80 tabs synchronized with the large OpenFWVideoPane on the left."""
 
     _sig_frame = Signal(bytes)
     _sig_stream_err = Signal(str)
@@ -217,18 +274,30 @@ class OpenFWPanel(QWidget):
         super().__init__(parent)
         self._get_host = get_host_fn
         self.client = OpenFWClient()
+        self._audio: Optional[RtspPcmaAudioClient] = None
+        self._audio_muted = False
         self._stream_stop = threading.Event()
-        self._stream_thread: Optional[threading.Thread] = None
         self._connected = False
         self._siren_on = False
         self._privacy_on = False
+        self._last_motion = 0
+
+        self.video = OpenFWVideoWidget()
+        self.video_pane = OpenFWVideoPane(self.video)
+        self.video.zone_drawn.connect(self._on_zone_drawn)
+        self.video.zoom_changed.connect(self._on_zoom_changed)
+        self.video_pane.slider_zoom.valueChanged.connect(lambda v: self.video.set_zoom(v / 10.0))
+        self.video_pane.btn_zreset.clicked.connect(lambda: self.video.set_zoom(1.0))
+        self.video_pane.btn_snap.clicked.connect(self.save_snapshot_png)
+        self.video_pane.btn_mute.clicked.connect(self._toggle_audio_mute)
+        self.video_pane.slider_pc_vol.valueChanged.connect(self._on_pc_vol_changed)
 
         self._sig_frame.connect(self._on_frame)
         self._sig_stream_err.connect(self._on_stream_err)
         self._sig_status.connect(self._on_status)
         self._sig_config.connect(self._on_config)
         self._sig_recs.connect(self._on_recs)
-        self._sig_msg.connect(lambda m: self.lbl_msg.setText(m))
+        self._sig_msg.connect(lambda m: self.video_pane.lbl_msg.setText(m))
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1000)
@@ -249,53 +318,12 @@ class OpenFWPanel(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(4, 4, 4, 4)
-        root.setSpacing(6)
-
-        # Top connection & telemetry bar
-        top = QHBoxLayout()
-        self.btn_connect = QPushButton("Połącz OpenFW (:80)")
-        self.btn_disconnect = QPushButton("Stop")
-        self.btn_disconnect.setProperty("secondary", True)
-        self.btn_connect.clicked.connect(self.connect_openfw)
-        self.btn_disconnect.clicked.connect(self.disconnect_openfw)
-        self.lbl_telem = QLabel("PAN 178° / TILT 15° | RAM: - | SD: - | R2: OFF")
-        self.lbl_telem.setStyleSheet("color:#94a3b8; font-family:Consolas,monospace; font-size:12px;")
-        top.addWidget(self.btn_connect)
-        top.addWidget(self.btn_disconnect)
-        top.addWidget(self.lbl_telem, 1)
-        root.addLayout(top)
-
-        # Live video + zoom bar
-        self.video = OpenFWVideoWidget()
-        self.video.setFixedHeight(260)
-        self.video.zone_drawn.connect(self._on_zone_drawn)
-        self.video.zoom_changed.connect(self._on_zoom_changed)
-        root.addWidget(self.video)
-
-        zbar = QHBoxLayout()
-        self.lbl_zoom = QLabel("Zoom: 1.0x")
-        self.slider_zoom = QSlider(Qt.Horizontal)
-        self.slider_zoom.setRange(10, 90)
-        self.slider_zoom.setValue(10)
-        self.slider_zoom.valueChanged.connect(lambda v: self.video.set_zoom(v / 10.0))
-        btn_zreset = QPushButton("Reset 1x")
-        btn_zreset.setProperty("secondary", True)
-        btn_zreset.clicked.connect(lambda: self.video.set_zoom(1.0))
-        self.lbl_msg = QLabel("")
-        self.lbl_msg.setStyleSheet("color:#38bdf8;")
-        zbar.addWidget(self.lbl_zoom)
-        zbar.addWidget(self.slider_zoom, 1)
-        zbar.addWidget(btn_zreset)
-        zbar.addWidget(self.lbl_msg)
-        root.addLayout(zbar)
-
-        # Sub-tabs for OpenFW controls
+        root.setContentsMargins(0, 0, 0, 0)
         sub = QTabWidget()
         sub.addTab(self._build_ptz_cam_tab(), "PTZ / Obraz / Audio")
         sub.addTab(self._build_ivs_tab(), "Strefy i Detekcja IVS")
         sub.addTab(self._build_sd_r2_tab(), "Nagrania SD i R2")
-        root.addWidget(sub, 1)
+        root.addWidget(sub)
 
     def _build_ptz_cam_tab(self) -> QWidget:
         scroll = QScrollArea()
@@ -303,7 +331,6 @@ class OpenFWPanel(QWidget):
         w = QWidget()
         lay = QVBoxLayout(w)
 
-        # PTZ + Quick actions
         grp_ptz = QGroupBox("PTZ, Prywatność i Syrena")
         ptz_row = QHBoxLayout(grp_ptz)
         dpad = QGridLayout()
@@ -341,7 +368,6 @@ class OpenFWPanel(QWidget):
         ptz_row.addLayout(act_col)
         lay.addWidget(grp_ptz)
 
-        # Stream, Day/Night & Audio
         grp_cam = QGroupBox("Strumień, Dzień/Noc i Audio")
         form = QFormLayout(grp_cam)
         self.cmb_fps = QComboBox()
@@ -395,6 +421,8 @@ class OpenFWPanel(QWidget):
         self.chk_track = QCheckBox("Śledzenie celu PTZ")
         self.chk_patrol = QCheckBox("Patrol stref")
         self.chk_motion_siren = QCheckBox("Auto-syrena przy ruchu")
+        self.chk_pc_beep = QCheckBox("Powiadomienie dźwiękowe na PC przy ruchu")
+        self.chk_pc_beep.setChecked(True)
         self.chk_show_zones = QCheckBox("Pokaż strefy na wideo (rysuj myszką)")
         self.chk_show_zones.setChecked(True)
         self.chk_show_zones.toggled.connect(self._on_zone_ui_changed)
@@ -413,6 +441,7 @@ class OpenFWPanel(QWidget):
         form.addRow("", self.chk_track)
         form.addRow("", self.chk_patrol)
         form.addRow("", self.chk_motion_siren)
+        form.addRow("", self.chk_pc_beep)
         form.addRow("", self.chk_show_zones)
         form.addRow("Czułość (0–4):", self.spn_sense)
         form.addRow("Liczba stref:", self.cmb_zone_cnt)
@@ -487,7 +516,8 @@ class OpenFWPanel(QWidget):
             return
         self.disconnect_openfw()
         self._connected = True
-        self._stream_stop.clear()
+        stop_ev = threading.Event()
+        self._stream_stop = stop_ev
         self.video.set_status_text("Łączenie z OpenFW...")
         self._poll_timer.start()
 
@@ -503,23 +533,52 @@ class OpenFWPanel(QWidget):
                 self._sig_msg.emit(f"Błąd OpenFW: {exc}")
 
         self._run_bg(_init)
-        self._stream_thread = threading.Thread(
+        threading.Thread(
             target=self.client.stream_mjpeg,
-            args=(self._stream_stop, self._sig_frame.emit, self._sig_stream_err.emit),
+            args=(stop_ev, self._sig_frame.emit, self._sig_stream_err.emit),
             daemon=True,
-        )
-        self._stream_thread.start()
+        ).start()
+
+        self._audio = RtspPcmaAudioClient(self.client.host)
+        self._audio.set_volume(self.video_pane.slider_pc_vol.value())
+        self._audio.set_muted(self._audio_muted)
+        self._audio.start(on_status=lambda m: self._sig_msg.emit(m))
 
     def disconnect_openfw(self) -> None:
         self._connected = False
         self._poll_timer.stop()
         self._stream_stop.set()
+        if self._audio is not None:
+            self._audio.stop()
+            self._audio = None
         self.video.set_status_text("OpenFW: zatrzymano podgląd")
 
-    def _poll_status(self) -> None:
-        if not self._connected:
+    def save_snapshot_png(self) -> None:
+        img = self.video.current_image()
+        if img is None or img.isNull():
+            QMessageBox.information(self, "Snapshot", "Brak aktualnej klatki wideo do zapisania.")
             return
-        self._run_bg(lambda: self._safe_status_fetch())
+        default_name = f"mc200_openfw_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+        path, _ = QFileDialog.getSaveFileName(self, "Zapisz Snapshot PNG", default_name, "PNG (*.png)")
+        if path and img.save(path, "PNG"):
+            self.video_pane.lbl_msg.setText(f"Zapisano snapshot: {Path(path).name}")
+
+    def _toggle_audio_mute(self) -> None:
+        self._audio_muted = not self._audio_muted
+        self.video_pane.btn_mute.setText("Dźwięk: OFF" if self._audio_muted else "Dźwięk: ON")
+        self.video_pane.btn_mute.setProperty("activeToggle", not self._audio_muted)
+        self.video_pane.btn_mute.style().unpolish(self.video_pane.btn_mute)
+        self.video_pane.btn_mute.style().polish(self.video_pane.btn_mute)
+        if self._audio is not None:
+            self._audio.set_muted(self._audio_muted)
+
+    def _on_pc_vol_changed(self, val: int) -> None:
+        if self._audio is not None:
+            self._audio.set_volume(val)
+
+    def _poll_status(self) -> None:
+        if self._connected:
+            self._run_bg(self._safe_status_fetch)
 
     def _safe_status_fetch(self) -> None:
         try:
@@ -534,13 +593,13 @@ class OpenFWPanel(QWidget):
         self.video.set_status_text(err)
 
     def _on_zoom_changed(self, zm: float) -> None:
-        self.lbl_zoom.setText(f"Zoom: {zm:.1f}x")
-        self.slider_zoom.blockSignals(True)
-        self.slider_zoom.setValue(int(round(zm * 10)))
-        self.slider_zoom.blockSignals(False)
+        self.video_pane.lbl_zoom.setText(f"Zoom: {zm:.1f}x")
+        self.video_pane.slider_zoom.blockSignals(True)
+        self.video_pane.slider_zoom.setValue(int(round(zm * 10)))
+        self.video_pane.slider_zoom.blockSignals(False)
 
     def _on_zone_drawn(self, x1: int, y1: int, x2: int, y2: int) -> None:
-        self.lbl_msg.setText(f"Strefa {self.video.active_zone + 1}: {x1},{y1} → {x2},{y2}")
+        self.video_pane.lbl_msg.setText(f"Strefa {self.video.active_zone + 1}: {x1},{y1} → {x2},{y2}")
 
     def _on_zone_ui_changed(self) -> None:
         self.video.show_zones = self.chk_show_zones.isChecked()
@@ -564,8 +623,15 @@ class OpenFWPanel(QWidget):
         self.btn_privacy.setText("Prywatność: ON" if self._privacy_on else "Prywatność: OFF")
         self.video.set_privacy(self._privacy_on)
         self.video.update()
-        mot = "RUCH!" if st.get("motion") else f"OK ({st.get('motion_count', 0)})"
-        self.lbl_telem.setText(
+
+        cur_mot = 1 if st.get("motion") else 0
+        if cur_mot == 1 and self._last_motion == 0 and self.chk_pc_beep.isChecked():
+            QApplication.beep()
+            self.video_pane.lbl_msg.setText("ALARM: Wykryto ruch w strefie!")
+        self._last_motion = cur_mot
+
+        mot = "RUCH!" if cur_mot else f"OK ({st.get('motion_count', 0)})"
+        self.video_pane.lbl_telem.setText(
             f"PAN {round(pan)}° / TILT {round(tilt)}° | RAM {st.get('mem_free_kb', '-')} KB | "
             f"SD {st.get('sd_free_mb', '-')} MB | IVS {mot} | R2 {st.get('r2_status', 'OFF')}"
         )
@@ -652,8 +718,10 @@ class OpenFWPanel(QWidget):
     def _save_ivs_cfg(self) -> None:
         if not self._sync_host():
             return
+
         def fmt(z: List[float]) -> str:
             return f"{int(round(z[0]))},{int(round(z[1]))},{int(round(z[2]))},{int(round(z[3]))},{z[4]:.1f},{z[5]:.1f}"
+
         params = {
             "motion_enable": 1 if self.chk_motion.isChecked() else 0,
             "target_track": 1 if self.chk_track.isChecked() else 0,
@@ -700,7 +768,15 @@ class OpenFWPanel(QWidget):
         if row < 0:
             return
         name = self.tbl_recs.item(row, 0).text()
-        self._run_bg(lambda: (self.client.delete_recording(name), self._sig_recs.emit(self.client.list_recordings())))
+
+        def _do_del() -> None:
+            try:
+                self.client.delete_recording(name)
+                self._sig_recs.emit(self.client.list_recordings())
+            except Exception as exc:
+                self._sig_msg.emit(f"Błąd usuwania: {exc}")
+
+        self._run_bg(_do_del)
 
     def _save_sd_r2_cfg(self) -> None:
         if not self._sync_host():

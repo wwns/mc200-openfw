@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+from app.openfw_audio import RtspPcmaAudioClient, decode_pcma_to_pcm16
 from app.openfw_client import parse_zone_tuple, proj_coord, project_zone_rect
 
 
@@ -27,6 +28,18 @@ class TestOpenFWClient(unittest.TestCase):
         assert same is not None
         self.assertAlmostEqual(same[0], 40.0, places=3)
         self.assertIsNone(project_zone_rect(zone, 250.0, 14.0))
+
+    def test_decode_pcma_to_pcm16_length_and_silence(self) -> None:
+        # 0xD5 is A-law zero/near-zero
+        pcm = decode_pcma_to_pcm16(b"\xd5\xd5\xd5\xd5")
+        self.assertEqual(len(pcm), 8)
+
+    def test_extract_audio_control_from_sdp(self) -> None:
+        sdp = "v=0\nm=video 0 RTP/AVP 96\na=control:track1\nm=audio 0 RTP/AVP 8\na=control:track2\n"
+        self.assertEqual(
+            RtspPcmaAudioClient._extract_audio_control(sdp, "rtsp://192.168.1.100:554/ch0"),
+            "rtsp://192.168.1.100:554/ch0/track2",
+        )
 
 
 if __name__ == "__main__":

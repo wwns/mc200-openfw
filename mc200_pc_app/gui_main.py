@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSlider,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -53,6 +54,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.camera_client import CameraClient
+from app.lan_scanner import DiscoveredCamera, scan_lan_cameras
 from app.openfw_panel import OpenFWPanel
 from app.config import (
     CameraProfile,
@@ -1115,8 +1117,11 @@ class VideoWorker(QThread):
 class MainWindow(QMainWindow):
     """Main desktop window: responsive live view on left, verified settings tabs on right."""
 
+    _sig_lan_found = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
+        self._sig_lan_found.connect(self._on_lan_scan_done)
         self.client = CameraClient()
         self.bridge = AsyncBridge()
         self.video_worker: Optional[VideoWorker] = None
@@ -1271,11 +1276,18 @@ class MainWindow(QMainWindow):
         self.btn_connect.clicked.connect(self.on_connect)
         self.btn_disconnect = make_button("", secondary=True)
         self.btn_disconnect.clicked.connect(self.on_disconnect)
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItems(["OpenFW :80", "Stock :443"])
+        self.mode_combo.currentIndexChanged.connect(self.on_mode_changed)
+        self.btn_scan_lan = make_button("Skanuj LAN", secondary=True)
+        self.btn_scan_lan.clicked.connect(self.on_scan_lan)
 
         row1.addWidget(self.lbl_profile)
         row1.addWidget(self.profile_combo)
+        row1.addWidget(self.mode_combo)
         row1.addWidget(self.lbl_cam_ip)
         row1.addWidget(self.host_edit)
+        row1.addWidget(self.btn_scan_lan)
         row1.addWidget(self.user_edit)
         row1.addWidget(self.pass_edit, stretch=1)
         row1.addWidget(self.save_cam_pw_chk)
@@ -1317,15 +1329,25 @@ class MainWindow(QMainWindow):
         root.addWidget(top_frame)
 
         # Responsive Splitter
+        self.openfw_panel = OpenFWPanel(lambda: self.host_edit.text().strip())
+        self.video_stack = QStackedWidget()
+        self.video_stack.addWidget(self._build_video_pane())
+        self.video_stack.addWidget(self.openfw_panel.video_pane)
+
+        self.right_stack = QStackedWidget()
+        self.right_stack.addWidget(self._build_right_tabs())
+        self.right_stack.addWidget(self.openfw_panel)
+
         self.splitter = QSplitter(Qt.Horizontal)
-        self.splitter.addWidget(self._build_video_pane())
-        self.splitter.addWidget(self._build_right_tabs())
+        self.splitter.addWidget(self.video_stack)
+        self.splitter.addWidget(self.right_stack)
         self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
         self.splitter.setStretchFactor(0, 3)
         self.splitter.setStretchFactor(1, 2)
         self.splitter.setSizes([640, 500])
         root.addWidget(self.splitter, stretch=1)
+        self.on_mode_changed(0)
 
     def _build_video_pane(self) -> QWidget:
         pane = QWidget()
@@ -1386,8 +1408,6 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_image_tab(), "")
         self.tabs.addTab(self._build_network_sd_tab(), "")
         self.tabs.addTab(self._build_console_tab(), "")
-        self.openfw_panel = OpenFWPanel(lambda: self.host_edit.text().strip())
-        self.tabs.addTab(self.openfw_panel, "OpenFW")
         return self.tabs
 
     def _build_control_tab(self) -> QWidget:
@@ -2309,7 +2329,47 @@ class MainWindow(QMainWindow):
         self.bridge.run(self.client.get_last_alarm(), on_done=_ok, on_err=lambda _: None)
 
     # --- Actions ---
+    def on_mode_changed(self, index: int) -> None:
+        is_openfw = (index == 0)
+        self.video_stack.setCurrentIndex(1 if is_openfw else 0)
+        self.right_stack.setCurrentIndex(1 if is_openfw else 0)
+        for w in (self.user_edit, self.pass_edit, self.save_cam_pw_chk):
+            w.setVisible(not is_openfw)
+
+    def on_scan_lan(self) -> None:
+        self.btn_scan_lan.setEnabled(False)
+        self.statusBar().showMessage("Skanowanie sieci LAN (/24)...")
+        base_ip = self.host_edit.text().strip()
+
+        def _worker() -> None:
+            found = scan_lan_cameras(base_ip=base_ip)
+            self._sig_lan_found.emit(found)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_lan_scan_done(self, found: List[DiscoveredCamera]) -> None:
+        self.btn_scan_lan.setEnabled(True)
+        if not found:
+            self.statusBar().showMessage("Nie znaleziono kamery w sieci LAN.", 4000)
+            QMessageBox.information(self, "Skanuj LAN", "Nie znaleziono kamery MC200 w lokalnej podsieci /24.")
+            return
+        if len(found) == 1:
+            cam = found[0]
+        else:
+            labels = [c.label for c in found]
+            choice, ok = QInputDialog.getItem(self, "Wybierz kamerę", "Znalezione kamery:", labels, 0, False)
+            if not ok:
+                return
+            cam = found[labels.index(choice)]
+        self.host_edit.setText(cam.ip)
+        self.mode_combo.setCurrentIndex(0 if cam.mode == "openfw" else 1)
+        self.statusBar().showMessage(f"Znaleziono: {cam.label}", 5000)
+
     def on_connect(self) -> None:
+        if self.mode_combo.currentIndex() == 0:
+            self.openfw_panel.connect_openfw()
+            self.statusBar().showMessage("Połączono z OpenFW (:80)", 4000)
+            return
         prof = self._persist_current_profile()
         self.statusBar().showMessage(self.t("status_connecting"))
 
@@ -2326,6 +2386,10 @@ class MainWindow(QMainWindow):
         self.bridge.run(self.client.connect(prof), on_done=_ok, on_err=self._show_error)
 
     def on_disconnect(self) -> None:
+        if self.mode_combo.currentIndex() == 0:
+            self.openfw_panel.disconnect_openfw()
+            self.statusBar().showMessage("Rozłączono OpenFW", 3000)
+            return
         self._event_poll_timer.stop()
         self.on_stop_video()
         self.bridge.run(self.client.disconnect(), on_done=lambda _: self._refresh_guard_badge(), on_err=self._show_error)
