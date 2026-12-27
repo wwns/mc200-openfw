@@ -290,6 +290,10 @@ static inline void mp4_close(mp4_mux_t *m) {
     fwrite(&num_pps, 1, 1, fp);
     mp4_w16(fp, m->pps_len);
     fwrite(m->pps, 1, m->pps_len, fp);
+    if (m->sps[1] == 100 || m->sps[1] == 110 || m->sps[1] == 122 || m->sps[1] == 144) {
+        uint8_t ext[4] = { 0xFD, 0xF8, 0xF8, 0x00 };
+        fwrite(ext, 1, 4, fp);
+    }
     mp4_box_end(fp, avcc);
     mp4_box_end(fp, avc1);
     mp4_box_end(fp, stsd);
