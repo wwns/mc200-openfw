@@ -514,6 +514,9 @@ class OpenFWPanel(QWidget):
         self.ed_r2_sk.setEchoMode(QLineEdit.Password)
         btn_save_r2 = QPushButton("Zapisz harmonogram SD i R2")
         btn_save_r2.clicked.connect(self._save_sd_r2_cfg)
+        btn_flash_spi = QPushButton("Wgraj OpenFW (mtd7) do SPI przez Wi-Fi")
+        btn_flash_spi.setProperty("danger", True)
+        btn_flash_spi.clicked.connect(self._flash_mtd7_wifi)
 
         rf.addRow("Tryb zapisu SD:", self.cmb_sd_mode)
         rf.addRow("Dogrywanie po ruchu (s):", self.spn_sd_post)
@@ -533,6 +536,7 @@ class OpenFWPanel(QWidget):
         rf.addRow("Access Key:", self.ed_r2_ak)
         rf.addRow("Secret Key:", self.ed_r2_sk)
         rf.addRow(btn_save_r2)
+        rf.addRow(btn_flash_spi)
         lay.addWidget(grp_r2)
         return w
 
@@ -847,3 +851,34 @@ class OpenFWPanel(QWidget):
         if sk:
             params["r2_secret_key"] = sk
         self._run_bg(lambda: self._apply_set(params))
+
+    def _flash_mtd7_wifi(self) -> None:
+        if not self._sync_host():
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Wybierz obraz OpenFW mtd7 (SquashFS)", "", "SquashFS (*.squashfs *.bin);;Wszystkie (*.*)"
+        )
+        if not path:
+            return
+        ans = QMessageBox.question(
+            self,
+            "Wgrywanie OpenFW do SPI (mtd7)",
+            f"Wgrać {Path(path).name} do pamięci SPI kamery ({self.client.host})?\n"
+            "Nie wyłączaj zasilania podczas zapisu (~30s). Kamera zrestartuje się automatycznie.",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        self.video_pane.lbl_msg.setText("Wysyłanie i wgrywanie mtd7 do SPI...")
+
+        def _do_flash() -> None:
+            try:
+                res = self.client.flash_mtd7(Path(path))
+                if res.get("ok"):
+                    self._sig_msg.emit("Wgrano mtd7! Kamera restartuje się...")
+                else:
+                    self._sig_msg.emit(f"Błąd SPI: {res.get('error', 'unknown')}")
+            except Exception as exc:
+                self._sig_msg.emit(f"Błąd wgrywania SPI: {exc}")
+
+        self._run_bg(_do_flash)

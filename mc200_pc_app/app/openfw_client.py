@@ -97,6 +97,32 @@ class OpenFWClient:
         ts = int(ts_utc if ts_utc is not None else _time.time())
         return self._get_json("/api/time", {"ts": ts, "tz": int(tz_offset_min)})
 
+    def flash_mtd7(self, img_path: Path) -> Dict[str, Any]:
+        """Validate SquashFS image locally and stream POST /api/flash_mtd7 over Wi-Fi."""
+        import http.client
+
+        data = img_path.read_bytes()
+        if len(data) < 4096 or len(data) > 3801088:
+            raise ValueError(f"Nieprawidłowy rozmiar obrazu ({len(data)} B, max 3801088 B).")
+        if data[:4] != b"hsqs":
+            raise ValueError("Plik nie jest obrazem SquashFS (brak sygnatury 'hsqs').")
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=120.0)
+        try:
+            conn.request(
+                "POST",
+                "/api/flash_mtd7",
+                body=data,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(len(data)),
+                },
+            )
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw)
+        finally:
+            conn.close()
+
     def ptz(
         self,
         *,

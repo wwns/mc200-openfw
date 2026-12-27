@@ -65,6 +65,18 @@ if [ ! -f /tmp/sd/dropbear_ed25519_host_key ]; then
 fi
 /tmp/sd/dropbearmulti dropbear -B -r /tmp/sd/dropbear_ed25519_host_key -p 22
 
+if [ -f /tmp/sd/openfw_mtd7.squashfs ] && [ -x /tmp/sd/openfw_flash ]; then
+    echo "[OTA] Flashing /tmp/sd/openfw_mtd7.squashfs -> /dev/mtd7..."
+    umount /sp_rom 2>/dev/null
+    if /tmp/sd/openfw_flash /dev/mtd7 /tmp/sd/openfw_mtd7.squashfs > /tmp/sd/openfw_flash.log 2>&1; then
+        mv -f /tmp/sd/openfw_mtd7.squashfs /tmp/sd/openfw_mtd7.squashfs.done
+        sync
+        reboot -f
+    else
+        mv -f /tmp/sd/openfw_mtd7.squashfs /tmp/sd/openfw_mtd7.squashfs.failed
+    fi
+fi
+
 echo "[4/5] Ladowanie ISP, SC2331, Audio, IR-Cut i PTZ..."
 mkdir -p /etc/sensor /tmp/base-files/cfg
 cp -f /sp_rom/etc/default_isp/sc2331-t23.bin /etc/sensor/sc2331-t23.bin

@@ -17,6 +17,7 @@
 static int g_port = 80;
 static volatile int g_running = 1;
 static pthread_mutex_t g_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_flash_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void sig_handler(int s) { (void)s; g_running = 0; }
 
@@ -391,6 +392,111 @@ static void handle_set_config(int fd, const char *qs) {
     send_resp(fd, "200 OK", "application/json", "{\"ok\":true}", 11);
 }
 
+static void handle_flash_mtd7(int cfd, const char *req, ssize_t req_len) {
+    if (pthread_mutex_trylock(&g_flash_lock) != 0) {
+        send_resp(cfd, "409 Conflict", "application/json", "{\"ok\":false,\"error\":\"flash_busy\"}", 33);
+        return;
+    }
+    const char *hdr_end = strstr(req, "\r\n\r\n");
+    if (!hdr_end) {
+        pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"bad_headers\"}", 34);
+        return;
+    }
+    long clen = 0;
+    const char *cl = req;
+    while (cl < hdr_end) {
+        if (strncasecmp(cl, "Content-Length:", 15) == 0) {
+            clen = atol(cl + 15);
+            break;
+        }
+        const char *nl = strchr(cl, '\n');
+        if (!nl) break;
+        cl = nl + 1;
+    }
+    if (clen < 4096 || clen > 3801088) {
+        pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "413 Payload Too Large", "application/json", "{\"ok\":false,\"error\":\"bad_size\"}", 31);
+        return;
+    }
+    struct timeval tv;
+    tv.tv_sec = 20; tv.tv_usec = 0;
+    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    const char *stage = (access("/tmp/sd", W_OK) == 0) ? "/tmp/sd/mtd7.img.tmp" : "/tmp/mtd7.img.tmp";
+    FILE *fp = fopen(stage, "wb");
+    if (!fp) {
+        pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "500 Err", "application/json", "{\"ok\":false,\"error\":\"open_stage\"}", 33);
+        return;
+    }
+
+    const char *body0 = hdr_end + 4;
+    long have0 = (long)(req_len - (body0 - req));
+    if (have0 > clen) have0 = clen;
+    long written = 0;
+    if (have0 > 0) {
+        if (fwrite(body0, 1, (size_t)have0, fp) != (size_t)have0) {
+            fclose(fp); unlink(stage); pthread_mutex_unlock(&g_flash_lock);
+            send_resp(cfd, "500 Err", "application/json", "{\"ok\":false,\"error\":\"write\"}", 28);
+            return;
+        }
+        written += have0;
+    }
+    char *buf = (char *)malloc(16384);
+    if (!buf) {
+        fclose(fp); unlink(stage); pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "500 Err", "application/json", "{\"ok\":false,\"error\":\"oom\"}", 26);
+        return;
+    }
+    while (written < clen) {
+        long rem = clen - written;
+        size_t want = (rem > 16384) ? 16384 : (size_t)rem;
+        ssize_t r = recv(cfd, buf, want, 0);
+        if (r <= 0) break;
+        if (fwrite(buf, 1, (size_t)r, fp) != (size_t)r) { written = -1; break; }
+        written += (long)r;
+    }
+    free(buf);
+    fflush(fp);
+    fclose(fp);
+    if (written != clen) {
+        unlink(stage);
+        pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"truncated\"}", 32);
+        return;
+    }
+
+    // Verify SquashFS magic before stopping services or touching flash
+    uint8_t magic[4] = {0};
+    FILE *chk = fopen(stage, "rb");
+    int ok_magic = (chk && fread(magic, 1, 4, chk) == 4 && memcmp(magic, "hsqs", 4) == 0);
+    if (chk) fclose(chk);
+    if (!ok_magic) {
+        unlink(stage);
+        pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"not_squashfs\"}", 35);
+        return;
+    }
+
+    system("killall openfw_rtsp openfw_r2 2>/dev/null; sleep 1; killall -9 openfw_rtsp openfw_r2 2>/dev/null; umount /sp_rom 2>/dev/null");
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "/tmp/sd/openfw_flash /dev/mtd7 %s >/tmp/openfw_flash.log 2>&1", stage);
+    int rc = system(cmd);
+    unlink(stage);
+    if (rc != 0) {
+        pthread_mutex_unlock(&g_flash_lock);
+        send_resp(cfd, "500 Err", "application/json", "{\"ok\":false,\"error\":\"flash_failed\"}", 35);
+        return;
+    }
+    send_resp(cfd, "200 OK", "application/json", "{\"ok\":true,\"rebooting\":true}", 28);
+    close(cfd);
+    sync();
+    sleep(1);
+    system("reboot -f");
+    pthread_mutex_unlock(&g_flash_lock);
+}
+
 static void handle_client(int cfd) {
     char req[2048];
     ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
@@ -409,6 +515,10 @@ static void handle_client(int cfd) {
         handle_snap(cfd);
     } else if (strcmp(path, "/stream.mjpg") == 0) {
         handle_stream_mjpg(cfd);
+    } else if (strcmp(path, "/api/flash_mtd7") == 0 && strcmp(method, "POST") == 0) {
+        handle_flash_mtd7(cfd, req, n);
+        close(cfd);
+        return;
     } else if (strcmp(path, "/api/config") == 0) {
         handle_get_config(cfd);
     } else if (strcmp(path, "/api/set") == 0) {
