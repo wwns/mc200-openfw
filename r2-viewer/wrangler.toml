@@ -5,3 +5,11 @@ compatibility_date = "2025-01-01"
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "mc200-nagrania"
+
+[[durable_objects.bindings]]
+name = "CAM_BRIDGE"
+class_name = "CamBridge"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CamBridge"]

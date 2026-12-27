@@ -99,6 +99,96 @@ function matchType(key, type) {
   return true;
 }
 
+export class CamBridge {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+    this.camWs = null;
+    this.uiSet = new Set();
+  }
+
+  broadcastText(obj) {
+    const msg = typeof obj === "string" ? obj : JSON.stringify(obj);
+    for (const ws of this.uiSet) {
+      try { ws.send(msg); } catch { this.uiSet.delete(ws); }
+    }
+  }
+
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (req.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected WebSocket", { status: 426 });
+    }
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    server.accept();
+
+    if (url.pathname === "/ws/cam") {
+      if (this.camWs && this.camWs !== server) {
+        try { this.camWs.close(1000, "replaced"); } catch {}
+      }
+      this.camWs = server;
+      this.broadcastText({ type: "cam", online: true });
+      if (this.uiSet.size > 0) {
+        try {
+          server.send(JSON.stringify({ cmd: "live", on: 1 }));
+          server.send(JSON.stringify({ cmd: "status" }));
+        } catch {}
+      }
+      server.addEventListener("message", (ev) => {
+        if (typeof ev.data === "string") {
+          this.broadcastText(ev.data);
+        } else {
+          for (const ws of this.uiSet) {
+            try { ws.send(ev.data); } catch { this.uiSet.delete(ws); }
+          }
+        }
+      });
+      server.addEventListener("close", () => {
+        if (this.camWs === server) {
+          this.camWs = null;
+          this.broadcastText({ type: "cam", online: false });
+        }
+      });
+      server.addEventListener("error", () => {
+        if (this.camWs === server) {
+          this.camWs = null;
+          this.broadcastText({ type: "cam", online: false });
+        }
+      });
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (url.pathname === "/ws/ui") {
+      this.uiSet.add(server);
+      try { server.send(JSON.stringify({ type: "cam", online: !!this.camWs })); } catch {}
+      if (this.camWs) {
+        try {
+          this.camWs.send(JSON.stringify({ cmd: "live", on: 1 }));
+          this.camWs.send(JSON.stringify({ cmd: "status" }));
+        } catch {}
+      }
+      server.addEventListener("message", (ev) => {
+        if (typeof ev.data === "string" && this.camWs) {
+          try { this.camWs.send(ev.data); } catch {}
+        }
+      });
+      const onGone = () => {
+        this.uiSet.delete(server);
+        if (this.uiSet.size === 0 && this.camWs) {
+          try { this.camWs.send(JSON.stringify({ cmd: "live", on: 0 })); } catch {}
+        }
+      };
+      server.addEventListener("close", onGone);
+      server.addEventListener("error", onGone);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  }
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -109,6 +199,26 @@ export default {
     }
     if (!env.BUCKET) {
       return new Response("R2 binding BUCKET missing in wrangler.toml.", { status: 503 });
+    }
+
+    if (path === "/ws/cam") {
+      if (!env.CAM_BRIDGE) return new Response("CAM_BRIDGE binding missing.", { status: 503 });
+      const auth = req.headers.get("Authorization") || "";
+      const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : (url.searchParams.get("token") || "");
+      const expected = String(env.CAM_TOKEN || env.VIEWER_PIN);
+      if (!timingSafeEqual(bearer, expected)) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      const id = env.CAM_BRIDGE.idFromName("default");
+      return env.CAM_BRIDGE.get(id).fetch(req);
+    }
+
+    if (path === "/ws/ui") {
+      if (!env.CAM_BRIDGE) return new Response("CAM_BRIDGE binding missing.", { status: 503 });
+      const authed = await verifySession(req, String(env.VIEWER_PIN));
+      if (!authed) return new Response("Unauthorized", { status: 401 });
+      const id = env.CAM_BRIDGE.idFromName("default");
+      return env.CAM_BRIDGE.get(id).fetch(req);
     }
 
     if (path === "/api/login" && req.method === "POST") {
@@ -253,7 +363,7 @@ const HTML_UI = `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>OpenFW — R2 Cloud Viewer</title>
+  <title>OpenFW — R2 Cloud & Live</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -268,7 +378,7 @@ const HTML_UI = `<!doctype html>
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
-    .topbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; background: rgba(11,15,23,0.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+    .topbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; background: rgba(11,15,23,0.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
     .brand { font-weight: 700; font-size: 15px; margin-right: auto; }
     .brand span { color: var(--accent); }
     .btn { background: var(--elev); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
@@ -294,18 +404,25 @@ const HTML_UI = `<!doctype html>
     .modal.open { display: flex; }
     .modal-inner { max-width: 960px; width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
     .modal-inner video, .modal-inner img { width: 100%; max-height: 75vh; border-radius: 8px; background: #000; object-fit: contain; }
+    .live-box { display: grid; gap: 12px; }
+    .live-stage { width: 100%; aspect-ratio: 16/9; max-height: 70vh; background: #05080d; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; position: relative; }
+    .live-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .live-hud { position: absolute; top: 10px; left: 10px; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+    .ptz-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
     .muted { color: var(--muted); font-size: 13px; }
   </style>
 </head>
 <body>
   <div class="topbar">
-    <div class="brand">OpenFW <span>R2 Viewer</span></div>
+    <div class="brand">OpenFW <span>R2 & Live</span></div>
+    <button class="btn active" id="nav-r2" style="display:none;">Nagrania R2</button>
+    <button class="btn" id="nav-live" style="display:none;">Na żywo (WSS)</button>
     <button class="btn" id="btn-logout" style="display:none;">Wyloguj</button>
   </div>
 
   <div class="wrap" id="login-view" style="display:none;">
     <form class="login-box" id="login-form">
-      <div style="font-weight:600;font-size:15px;">Dostęp do chmury R2</div>
+      <div style="font-weight:600;font-size:15px;">Dostęp do kamery i R2</div>
       <input type="password" id="pin-input" placeholder="Wpisz PIN / hasło" autocomplete="current-password" required>
       <button type="submit" class="btn active" style="justify-content:center;">Zaloguj</button>
       <div class="muted" id="login-err" style="color:var(--danger);"></div>
@@ -328,6 +445,25 @@ const HTML_UI = `<!doctype html>
     </div>
   </div>
 
+  <div class="wrap" id="live-view" style="display:none;">
+    <div class="live-box">
+      <div class="live-stage">
+        <div class="live-hud" id="live-hud">Tunel: łączenie...</div>
+        <img id="live-img" alt="Podgląd na żywo">
+      </div>
+      <div class="ptz-bar">
+        <button class="btn" id="ptz-left">◀ Lewo</button>
+        <button class="btn" id="ptz-up">▲ Góra</button>
+        <button class="btn" id="ptz-center">⌖ Center</button>
+        <button class="btn" id="ptz-down">▼ Dół</button>
+        <button class="btn" id="ptz-right">▶ Prawo</button>
+        <button class="btn btn-danger" id="btn-siren-toggle">Syrena</button>
+        <button class="btn" id="btn-priv-toggle">Prywatność</button>
+        <span class="muted" id="live-meta">--</span>
+      </div>
+    </div>
+  </div>
+
   <div class="modal" id="modal">
     <div class="modal-inner">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
@@ -339,14 +475,96 @@ const HTML_UI = `<!doctype html>
   </div>
 
   <script>
-    let curType = 'all', nextCursor = null;
+    let curType = 'all', nextCursor = null, uiWs = null, liveKeepTimer = null, prevBlobUrl = null;
+    let camOnline = false, sirenOn = false, privOn = false, frameCnt = 0, fpsVal = 0;
     const loginView = document.getElementById('login-view');
     const appView = document.getElementById('app-view');
+    const liveView = document.getElementById('live-view');
+    const navR2 = document.getElementById('nav-r2');
+    const navLive = document.getElementById('nav-live');
     const btnLogout = document.getElementById('btn-logout');
     const grid = document.getElementById('grid');
     const modal = document.getElementById('modal');
     const modalBody = document.getElementById('modal-body');
     const modalTitle = document.getElementById('modal-title');
+    const liveImg = document.getElementById('live-img');
+    const liveHud = document.getElementById('live-hud');
+    const liveMeta = document.getElementById('live-meta');
+
+    setInterval(() => { fpsVal = frameCnt; frameCnt = 0; updateHud(); }, 1000);
+    function updateHud() {
+      liveHud.textContent = (camOnline ? 'Kamera ONLINE' : 'Kamera OFFLINE') + ' • ' + fpsVal + ' fps';
+      liveHud.style.color = camOnline ? 'var(--ok)' : 'var(--danger)';
+    }
+
+    function sendCamCmd(obj) {
+      if (uiWs && uiWs.readyState === 1) uiWs.send(JSON.stringify(obj));
+    }
+
+    function connectLiveWs() {
+      if (uiWs && (uiWs.readyState === 0 || uiWs.readyState === 1)) return;
+      const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      uiWs = new WebSocket(proto + location.host + '/ws/ui');
+      uiWs.binaryType = 'blob';
+      uiWs.onopen = () => {
+        sendCamCmd({ cmd: 'live', on: 1 });
+        sendCamCmd({ cmd: 'status' });
+        if (liveKeepTimer) clearInterval(liveKeepTimer);
+        liveKeepTimer = setInterval(() => sendCamCmd({ cmd: 'live', on: 1 }), 15000);
+      };
+      uiWs.onmessage = (ev) => {
+        if (typeof ev.data === 'string') {
+          try {
+            const j = JSON.parse(ev.data);
+            if (j.type === 'cam') { camOnline = !!j.online; updateHud(); }
+            if (j.pan !== undefined) {
+              sirenOn = !!j.siren; privOn = !!j.privacy;
+              document.getElementById('btn-siren-toggle').textContent = sirenOn ? 'Syrena: ON' : 'Syrena: OFF';
+              document.getElementById('btn-priv-toggle').textContent = privOn ? 'Prywatność: ON' : 'Prywatność: OFF';
+              liveMeta.textContent = 'Pan ' + j.pan + '° • Tilt ' + j.tilt + '° • EV ' + j.ev;
+            }
+          } catch {}
+          return;
+        }
+        frameCnt++;
+        const u = URL.createObjectURL(ev.data);
+        liveImg.src = u;
+        if (prevBlobUrl) URL.revokeObjectURL(prevBlobUrl);
+        prevBlobUrl = u;
+      };
+      uiWs.onclose = () => {
+        camOnline = false; updateHud();
+        if (liveKeepTimer) { clearInterval(liveKeepTimer); liveKeepTimer = null; }
+      };
+    }
+
+    function disconnectLiveWs() {
+      if (liveKeepTimer) { clearInterval(liveKeepTimer); liveKeepTimer = null; }
+      if (uiWs) {
+        sendCamCmd({ cmd: 'live', on: 0 });
+        try { uiWs.close(); } catch {}
+        uiWs = null;
+      }
+    }
+
+    navR2.onclick = () => {
+      navR2.classList.add('active'); navLive.classList.remove('active');
+      appView.style.display = 'block'; liveView.style.display = 'none';
+      disconnectLiveWs();
+    };
+    navLive.onclick = () => {
+      navLive.classList.add('active'); navR2.classList.remove('active');
+      appView.style.display = 'none'; liveView.style.display = 'block';
+      connectLiveWs();
+    };
+
+    document.getElementById('ptz-left').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 0, dir: -1 });
+    document.getElementById('ptz-right').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 0, dir: 1 });
+    document.getElementById('ptz-up').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 1, dir: 1 });
+    document.getElementById('ptz-down').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 1, dir: -1 });
+    document.getElementById('ptz-center').onclick = () => sendCamCmd({ cmd: 'center' });
+    document.getElementById('btn-siren-toggle').onclick = () => sendCamCmd({ cmd: 'siren', on: sirenOn ? 0 : 1 });
+    document.getElementById('btn-priv-toggle').onclick = () => sendCamCmd({ cmd: 'privacy', on: privOn ? 0 : 1 });
 
     function fmtSize(b) {
       if (b < 1024) return b + ' B';
@@ -399,12 +617,18 @@ const HTML_UI = `<!doctype html>
       if (r.status === 401) {
         loginView.style.display = 'block';
         appView.style.display = 'none';
+        liveView.style.display = 'none';
+        navR2.style.display = 'none';
+        navLive.style.display = 'none';
         btnLogout.style.display = 'none';
+        disconnectLiveWs();
         return;
       }
       const j = await r.json();
       loginView.style.display = 'none';
       appView.style.display = 'block';
+      navR2.style.display = 'inline-flex';
+      navLive.style.display = 'inline-flex';
       btnLogout.style.display = 'inline-flex';
       if (!append) grid.innerHTML = '';
       nextCursor = j.cursor;
@@ -500,6 +724,7 @@ const HTML_UI = `<!doctype html>
       }
     };
     btnLogout.onclick = async () => {
+      disconnectLiveWs();
       await fetch('/api/logout', { method: 'POST' });
       loadList(false);
     };

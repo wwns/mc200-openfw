@@ -1115,10 +1115,22 @@
                 <label class="field-label" for="r2_secret_key">R2 Secret Key</label>
                 <input type="password" id="r2_secret_key">
               </div>
+              <div class="field-full" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px;">
+                <label class="toggle-chip" style="width:100%;justify-content:space-between;"><span>Zdalny podgląd na żywo (Tunel WSS → Worker)</span><input type="checkbox" id="tunnel_enable"></label>
+              </div>
+              <div class="field-full">
+                <label class="field-label" for="tunnel_url">Tunnel URL (wss://.../ws/cam)</label>
+                <input type="text" id="tunnel_url" placeholder="wss://mc200-r2-viewer.xxx.workers.dev/ws/cam">
+              </div>
+              <div class="field-full">
+                <label class="field-label" for="tunnel_token">Tunnel Token (CAM_TOKEN)</label>
+                <input type="password" id="tunnel_token" placeholder="sekretny token kamery">
+              </div>
             </div>
 
             <div class="r2-status-bar">
               <span class="muted" id="r2-live-st">R2: --</span>
+              <span class="muted" id="tunnel-live-st">Tunel WSS: --</span>
               <span class="muted" id="r2-test-st" style="font-weight:600;display:none;"></span>
             </div>
 
@@ -1167,7 +1179,8 @@
                     'motion_enable', 'target_track', 'patrol_enable', 'privacy_mode', 'motion_sense', 'motion_siren', 'motion_zone_cnt',
                     'sd_rec_mode', 'sd_post_motion_sec', 'sd_seg_sec', 'sd_sched_enable', 'sd_sched_start', 'sd_sched_end', 'sd_sched_days',
                     'r2_mode', 'r2_sched_enable', 'r2_sched_start', 'r2_sched_end', 'r2_sched_days', 'r2_delete_after_upload',
-                    'r2_prefix', 'r2_endpoint', 'r2_bucket', 'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
+                    'r2_prefix', 'r2_endpoint', 'r2_bucket', 'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec',
+                    'tunnel_enable', 'tunnel_url', 'tunnel_token'];
 
       // Digital Zoom + Drag-to-Pan + Touch/Mouse Zone Drawing
       let zm = 1, px = 0, py = 0, drag = false, sx = 0, sy = 0;
@@ -1574,6 +1587,8 @@
           else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
           const r2s = document.getElementById('r2-live-st');
           if (r2s && j.r2_status) r2s.textContent = 'R2: ' + j.r2_status;
+          const tuns = document.getElementById('tunnel-live-st');
+          if (tuns && j.tunnel_status) tuns.textContent = 'Tunel WSS: ' + j.tunnel_status;
           const nowSec = Math.floor(Date.now() / 1000);
           if (j.ts && Math.abs(nowSec - j.ts) > 60) {
             const tzMin = -new Date().getTimezoneOffset();

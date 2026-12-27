@@ -307,7 +307,7 @@ static void handle_get_config(int fd) {
             char *k = line, *v = eq + 1;
             size_t vl = strlen(v);
             while (vl > 0 && (v[vl - 1] == '\n' || v[vl - 1] == '\r')) v[--vl] = '\0';
-            if (strcmp(k, "r2_secret_key") == 0 && vl > 0) v = "********";
+            if ((strcmp(k, "r2_secret_key") == 0 || strcmp(k, "tunnel_token") == 0) && vl > 0) v = "********";
             if (!first && pos + 2 < sizeof(out)) out[pos++] = ',';
             if (pos + 4 < sizeof(out)) {
                 out[pos++] = '"';
@@ -367,7 +367,7 @@ static void handle_set_config(int fd, const char *qs) {
         for (size_t i = 0; vdec[i]; ++i) {
             if (vdec[i] == '\n' || vdec[i] == '\r') vdec[i] = ' ';
         }
-        if (strcmp(kdec, "r2_secret_key") == 0 && strcmp(vdec, "********") == 0) continue;
+        if ((strcmp(kdec, "r2_secret_key") == 0 || strcmp(kdec, "tunnel_token") == 0) && strcmp(vdec, "********") == 0) continue;
         int found = 0;
         for (int i = 0; i < count; ++i) {
             if (strcmp(keys[i], kdec) == 0) {
@@ -488,7 +488,7 @@ static void handle_flash_mtd7(int cfd, const char *req, ssize_t req_len) {
         return;
     }
 
-    system("killall openfw_rtsp openfw_r2 2>/dev/null; sleep 1; killall -9 openfw_rtsp openfw_r2 2>/dev/null; umount /sp_rom 2>/dev/null");
+    system("killall openfw_rtsp openfw_r2 openfw_tunnel 2>/dev/null; sleep 1; killall -9 openfw_rtsp openfw_r2 openfw_tunnel 2>/dev/null; umount /sp_rom 2>/dev/null");
     char bin[64], cmd[256];
     snprintf(cmd, sizeof(cmd), "%s /dev/mtd7 %s >/tmp/openfw_flash.log 2>&1", pick_bin("openfw_flash", bin, sizeof(bin)), stage);
     int rc = system(cmd);
@@ -669,12 +669,23 @@ static void handle_client(int cfd) {
             }
             fclose(r2f);
         }
-        char out[512];
+        char tun_st[64] = "OFF";
+        FILE *tf = fopen("/tmp/openfw_tunnel_state", "r");
+        if (tf) {
+            if (fgets(tun_st, sizeof(tun_st), tf)) {
+                size_t tl = strlen(tun_st);
+                while (tl > 0 && (tun_st[tl-1] == '\n' || tun_st[tl-1] == '\r')) tun_st[--tl] = '\0';
+            }
+            fclose(tf);
+        }
+        char out[640];
         int ol = snprintf(out, sizeof(out),
                           "{\"uptime\":%ld,\"ts\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"pan\":%.1f,\"tilt\":%.1f,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
                           up, (long)time(NULL), total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, cur_pan, cur_tilt, motion_on, motion_cnt);
         size_t pos = (size_t)ol;
-        write_json_escaped(out, sizeof(out) - 4, &pos, r2_st);
+        write_json_escaped(out, sizeof(out) - 96, &pos, r2_st);
+        pos += (size_t)snprintf(out + pos, sizeof(out) - pos, "\",\"tunnel_status\":\"");
+        write_json_escaped(out, sizeof(out) - 4, &pos, tun_st);
         out[pos++] = '"';
         out[pos++] = '}';
         send_resp(cfd, "200 OK", "application/json", out, pos);
