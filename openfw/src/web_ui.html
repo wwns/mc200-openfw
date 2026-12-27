@@ -1140,7 +1140,7 @@
           document.getElementById('mz_y1').value = y1;
           document.getElementById('mz_x2').value = x2;
           document.getElementById('mz_y2').value = y2;
-          updateZoneBox();
+          updateZoneBox(true);
           return;
         }
         if (!drag) return;
@@ -1254,11 +1254,13 @@
         btn.addEventListener('click', function () {
           const dir = this.getAttribute('data-ptz');
           ptzLast.textContent = dir === 'Center' ? 'Pozycja: Center' : 'Ruch: ' + dir;
-          if (dir === 'Center') fetch('/api/ptz?center=1');
-          else if (dir === 'Góra') fetch('/api/ptz?motor=1&dir=1');
-          else if (dir === 'Dół') fetch('/api/ptz?motor=1&dir=-1');
-          else if (dir === 'Lewo') fetch('/api/ptz?motor=0&dir=1');
-          else if (dir === 'Prawo') fetch('/api/ptz?motor=0&dir=-1');
+          let pReq;
+          if (dir === 'Center') pReq = fetch('/api/ptz?center=1');
+          else if (dir === 'Góra') pReq = fetch('/api/ptz?motor=1&dir=1');
+          else if (dir === 'Dół') pReq = fetch('/api/ptz?motor=1&dir=-1');
+          else if (dir === 'Lewo') pReq = fetch('/api/ptz?motor=0&dir=1');
+          else if (dir === 'Prawo') pReq = fetch('/api/ptz?motor=0&dir=-1');
+          if (pReq) pReq.then(() => { setTimeout(loadSt, 250); setTimeout(loadSt, 800); setTimeout(loadSt, 1600); });
         });
       });
 
@@ -1301,8 +1303,8 @@
           const b = zoneBoxes[i];
           const zp = (zones[i][4] !== undefined) ? zones[i][4] : curPan;
           const zt = (zones[i][5] !== undefined) ? zones[i][5] : curTilt;
-          const sx = ((curPan - zp) / 74.0) * 100.0;
-          const sy = ((curTilt - zt) / 40.0) * 100.0;
+          const sx = ((curPan - zp) / 82.0) * 100.0;
+          const sy = ((curTilt - zt) / 46.0) * 100.0;
           const dx1 = zones[i][0] + sx, dy1 = zones[i][1] + sy;
           const dx2 = zones[i][2] + sx, dy2 = zones[i][3] + sy;
           const off = (dx2 <= 1 || dx1 >= 99 || dy2 <= 1 || dy1 >= 99);
@@ -1326,14 +1328,14 @@
           activeZoneSel.value = String(cnt - 1);
           syncInputsFromZone();
         }
-        updateZoneBox();
+        updateZoneBox(true);
       });
       activeZoneSel.addEventListener('change', function () {
         const zi = parseInt(activeZoneSel.value, 10) || 0;
         const cnt = parseInt(zoneCntSel.value, 10) || 1;
         if (zi >= cnt) zoneCntSel.value = String(zi + 1);
         syncInputsFromZone();
-        updateZoneBox();
+        updateZoneBox(true);
       });
       showZoneChk.addEventListener('change', updateZoneBox);
       document.getElementById('btn-full-zone').addEventListener('click', function () {
@@ -1341,7 +1343,7 @@
         document.getElementById('mz_y1').value = 0;
         document.getElementById('mz_x2').value = 100;
         document.getElementById('mz_y2').value = 100;
-        updateZoneBox();
+        updateZoneBox(true);
       });
 
       tabBtns.forEach(function (btn) {
@@ -1358,7 +1360,7 @@
           panelR2.hidden = activeTab !== 'r2';
           if (activeTab === 'r2') loadRecs();
           videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
-          updateZoneBox();
+          updateZoneBox(true);
         });
       });
 
@@ -1382,11 +1384,15 @@
           ['motion_zone', 'motion_zone2', 'motion_zone3'].forEach(function (zk, idx) {
             if (c[zk]) {
               const parts = String(c[zk]).split(',');
-              if (parts.length === 4) zones[idx] = parts.map(Number);
+              if (parts.length >= 4) {
+                const nums = parts.slice(0, 6).map(Number);
+                if (nums.length === 4) nums.push(curPan, curTilt);
+                zones[idx] = nums;
+              }
             }
           });
           syncInputsFromZone();
-          updateZoneBox();
+          updateZoneBox(true);
           updateModeBtns(String(c.night_mode || '2'));
           privacyOn = (String(c.privacy_mode || '0') === '1');
           updatePrivacyBtn();
@@ -1511,7 +1517,7 @@
 
       loadSt();
       loadCfg();
-      setInterval(loadSt, 2000);
+      setInterval(loadSt, 1000);
     })();
   </script>
 </body>

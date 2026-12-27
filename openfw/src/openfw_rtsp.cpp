@@ -280,8 +280,8 @@ static void build_ivs_param_at(StockMoveParam* p, int cur_pan, int cur_tilt) {
     p->frameInfo.height = 360;
     int idx = 0;
     for (int z = 0; z < g_mz_cnt && z < 3; ++z) {
-        double sx = ((double)(cur_pan - g_mz[z][4]) / 74.0) * 100.0;
-        double sy = ((double)(cur_tilt - g_mz[z][5]) / 40.0) * 100.0;
+        double sx = ((double)(cur_pan - g_mz[z][4]) / 82.0) * 100.0;
+        double sy = ((double)(cur_tilt - g_mz[z][5]) / 46.0) * 100.0;
         int p1x = (int)(g_mz[z][0] + sx + 0.5);
         int p1y = (int)(g_mz[z][1] + sy + 0.5);
         int p2x = (int)(g_mz[z][2] + sx + 0.5);
@@ -1472,7 +1472,7 @@ static void* ivs_thread_fn(void*) {
                 } else {
                     int zi = patrol_idx % g_mz_cnt;
                     int zcx = (g_mz[zi][0] + g_mz[zi][2]) / 2; // 0..100
-                    pan_deg = g_mz[zi][4] + ((50 - zcx) * 74) / 100;
+                    pan_deg = g_mz[zi][4] + ((50 - zcx) * 82) / 100;
                     if (pan_deg < 10) pan_deg = 10;
                     if (pan_deg > 330) pan_deg = 330;
                     patrol_idx = (patrol_idx + 1) % g_mz_cnt;
