@@ -72,6 +72,7 @@ static int g_siren_type = 0; // 0=Siren.g711, 1=Red_Alert.g711, 2=Emergency.g711
 static int g_motion_enable = 0;
 static int g_motion_sense = 2;
 static int g_motion_siren = 0;
+static int g_target_track = 0;
 static int g_mz_x1 = 0, g_mz_y1 = 0, g_mz_x2 = 100, g_mz_y2 = 100;
 static int g_sd_rec_enable = 1;
 static int g_sd_seg_sec = 60;
@@ -112,6 +113,7 @@ static void load_config(const char* path) {
         else if (strcmp(k, "motion_enable") == 0) g_motion_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "motion_sense") == 0) g_motion_sense = atoi(v);
         else if (strcmp(k, "motion_siren") == 0) g_motion_siren = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "target_track") == 0) g_target_track = atoi(v) ? 1 : 0;
         else if (strcmp(k, "motion_zone") == 0) {
             int x1 = 0, y1 = 0, x2 = 100, y2 = 100;
             if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
@@ -256,20 +258,29 @@ static void build_ivs_param(StockMoveParam* p) {
     p->skipFrameCnt = 5;
     p->frameInfo.width = 640;
     p->frameInfo.height = 360;
-    p->roiRectCnt = 1;
-    p->sense[0] = g_motion_sense;
     int x1 = (g_mz_x1 * 640) / 100;
     int y1 = (g_mz_y1 * 360) / 100;
     int x2 = (g_mz_x2 * 640) / 100;
     int y2 = (g_mz_y2 * 360) / 100;
-    if (x2 - x1 < 16) x2 = (x1 + 16 <= 639) ? x1 + 16 : 639;
-    if (y2 - y1 < 16) y2 = (y1 + 16 <= 359) ? y1 + 16 : 359;
+    if (x2 - x1 < 64) x2 = (x1 + 64 <= 639) ? x1 + 64 : 639;
+    if (y2 - y1 < 48) y2 = (y1 + 48 <= 359) ? y1 + 48 : 359;
     if (x2 >= 640) x2 = 639;
     if (y2 >= 360) y2 = 359;
-    p->roiRect[0].p0.x = x1;
-    p->roiRect[0].p0.y = y1;
-    p->roiRect[0].p1.x = x2;
-    p->roiRect[0].p1.y = y2;
+    int w = x2 - x1;
+    int h = y2 - y1;
+    p->roiRectCnt = 12; // 4x3 grid for Target Tracking + Motion Detection
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            int idx = r * 4 + c;
+            p->sense[idx] = g_motion_sense;
+            p->roiRect[idx].p0.x = x1 + (c * w) / 4;
+            p->roiRect[idx].p0.y = y1 + (r * h) / 3;
+            p->roiRect[idx].p1.x = x1 + ((c + 1) * w) / 4;
+            p->roiRect[idx].p1.y = y1 + ((r + 1) * h) / 3;
+            if (p->roiRect[idx].p1.x >= 640) p->roiRect[idx].p1.x = 639;
+            if (p->roiRect[idx].p1.y >= 360) p->roiRect[idx].p1.y = 359;
+        }
+    }
 }
 
 static uint8_t linear2alaw(int16_t pcm_val) {
@@ -1117,6 +1128,7 @@ static void* siren_thread_fn(void*) {
 static void* ivs_thread_fn(void*) {
     unsigned int motion_count = 0;
     time_t last_motion_ts = 0;
+    time_t cooldown_until = 0;
     bool auto_siren_active = false;
     while (g_running && g_ivs_ok) {
         if (g_ivs_reload) {
@@ -1139,7 +1151,21 @@ static void* ivs_thread_fn(void*) {
         IMP_IVS_MoveOutput* out = nullptr;
         if (IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
             time_t now = time(nullptr);
-            if (out->retRoi[0]) {
+            int hits = 0, sum_c = 0, sum_r = 0;
+            if (now >= cooldown_until) {
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 4; ++c) {
+                        if (out->retRoi[r * 4 + c]) {
+                            hits++;
+                            sum_c += c;
+                            sum_r += r;
+                        }
+                    }
+                }
+            }
+            IMP_IVS_ReleaseResult(0, (void*)out);
+
+            if (hits > 0) {
                 if (now - last_motion_ts >= 2) motion_count++;
                 last_motion_ts = now;
                 if (g_motion_siren && !auto_siren_active) {
@@ -1147,8 +1173,24 @@ static void* ivs_thread_fn(void*) {
                     if (sf) { fprintf(sf, "1\n"); fclose(sf); }
                     auto_siren_active = true;
                 }
+                if (g_target_track) {
+                    double avg_c = (double)sum_c / hits;
+                    double avg_r = (double)sum_r / hits;
+                    int moved = 0;
+                    if (avg_c < 0.9) {
+                        if (system("/tmp/sd/openfw_ptz step 0 1 350 440 >/dev/null 2>&1") == 0) moved = 1;
+                    } else if (avg_c > 2.1) {
+                        if (system("/tmp/sd/openfw_ptz step 0 -1 350 440 >/dev/null 2>&1") == 0) moved = 1;
+                    }
+                    if (avg_r < 0.5) {
+                        if (system("/tmp/sd/openfw_ptz step 1 1 200 440 >/dev/null 2>&1") == 0) moved = 1;
+                    } else if (avg_r > 1.5) {
+                        if (system("/tmp/sd/openfw_ptz step 1 -1 200 440 >/dev/null 2>&1") == 0) moved = 1;
+                    }
+                    if (moved) cooldown_until = time(nullptr) + 2;
+                }
             }
-            IMP_IVS_ReleaseResult(0, (void*)out);
+
             int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
             if (!active && auto_siren_active) {
                 unlink("/tmp/openfw_siren_on");
