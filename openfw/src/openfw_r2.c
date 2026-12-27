@@ -87,7 +87,7 @@ static void load_r2_cfg(r2_cfg_t *c) {
     trim_str(c->prefix);
     trim_str(c->access_key);
     trim_str(c->secret_key);
-    if (c->mode < 0 || c->mode > 2) c->mode = c->enable ? 1 : 0;
+    if (c->mode < 0 || c->mode > 3) c->mode = c->enable ? 1 : 0;
     if (c->snap_interval < 10) c->snap_interval = 60;
     FILE *tf = fopen("/tmp/openfw_tz_min", "r");
     if (tf) {
@@ -316,7 +316,32 @@ cleanup:
     return http_code;
 }
 
+static int r2_put_mem(const r2_cfg_t *cfg, const void *data, size_t len, const char *object_key, const char *ctype, char *err_buf, size_t err_sz) {
+    char payload_hash[65];
+    sha256_hex(data, len, payload_hash);
+    return r2_put_common(cfg, NULL, (const uint8_t *)data, len, payload_hash, object_key, ctype, err_buf, err_sz);
+}
+
 static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *object_key, const char *ctype, char *err_buf, size_t err_sz) {
+    struct stat st;
+    if (stat(local_path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= 512 * 1024) {
+        FILE *fp = fopen(local_path, "rb");
+        if (fp) {
+            uint8_t *buf = (uint8_t *)malloc((size_t)st.st_size);
+            if (buf) {
+                size_t nr = fread(buf, 1, (size_t)st.st_size, fp);
+                fclose(fp);
+                if (nr > 0) {
+                    int rc = r2_put_mem(cfg, buf, nr, object_key, ctype, err_buf, err_sz);
+                    free(buf);
+                    return rc;
+                }
+                free(buf);
+            } else {
+                fclose(fp);
+            }
+        }
+    }
     size_t sz = 0;
     char payload_hash[65];
     if (sha256_file(local_path, &sz, payload_hash) != 0) {
@@ -324,12 +349,6 @@ static int r2_put_file(const r2_cfg_t *cfg, const char *local_path, const char *
         return -1;
     }
     return r2_put_common(cfg, local_path, NULL, sz, payload_hash, object_key, ctype, err_buf, err_sz);
-}
-
-static int r2_put_mem(const r2_cfg_t *cfg, const void *data, size_t len, const char *object_key, const char *ctype, char *err_buf, size_t err_sz) {
-    char payload_hash[65];
-    sha256_hex(data, len, payload_hash);
-    return r2_put_common(cfg, NULL, (const uint8_t *)data, len, payload_hash, object_key, ctype, err_buf, err_sz);
 }
 
 static int is_uploaded(const char *name) {
@@ -472,7 +491,7 @@ int main(int argc, char **argv) {
             if (fscanf(mf, "motion=%d count=%u last_ts=%ld", &motion_now, &mc, &last_mot_ts) >= 1) {}
             fclose(mf);
         }
-        int want_snap = (cfg.mode == 1) || (cfg.mode == 2 && (motion_now || (last_mot_ts > 0 && (now - last_mot_ts) <= cfg.snap_interval)));
+        int want_snap = (cfg.mode == 1 || cfg.mode == 3) || (cfg.mode == 2 && (motion_now || (last_mot_ts > 0 && (now - last_mot_ts) <= cfg.snap_interval)));
 
         if (want_snap && (now - last_snap >= cfg.snap_interval)) {
             const char *snap_src = (access("/dev/shm/live.jpg", R_OK) == 0) ? "/dev/shm/live.jpg" : "/tmp/snap.jpg";
@@ -508,7 +527,7 @@ int main(int argc, char **argv) {
             }
         }
 
-        DIR *d = opendir("/tmp/sd/rec");
+        DIR *d = (cfg.mode != 3) ? opendir("/tmp/sd/rec") : NULL;
         if (d) {
             struct dirent *ent;
             while (g_running && (ent = readdir(d)) != NULL) {
