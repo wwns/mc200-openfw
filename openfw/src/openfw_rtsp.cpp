@@ -1178,14 +1178,14 @@ static void* ivs_thread_fn(void*) {
                     double avg_r = (double)sum_r / hits;
                     int moved = 0;
                     if (avg_c < 0.9) {
-                        if (system("/tmp/sd/openfw_ptz step 0 1 350 440 >/dev/null 2>&1") == 0) moved = 1;
+                        if (system("/tmp/sd/openfw_ptz rel 0 12 440 >/dev/null 2>&1") == 0) moved = 1;
                     } else if (avg_c > 2.1) {
-                        if (system("/tmp/sd/openfw_ptz step 0 -1 350 440 >/dev/null 2>&1") == 0) moved = 1;
+                        if (system("/tmp/sd/openfw_ptz rel 0 -12 440 >/dev/null 2>&1") == 0) moved = 1;
                     }
                     if (avg_r < 0.5) {
-                        if (system("/tmp/sd/openfw_ptz step 1 1 200 440 >/dev/null 2>&1") == 0) moved = 1;
+                        if (system("/tmp/sd/openfw_ptz rel 1 6 440 >/dev/null 2>&1") == 0) moved = 1;
                     } else if (avg_r > 1.5) {
-                        if (system("/tmp/sd/openfw_ptz step 1 -1 200 440 >/dev/null 2>&1") == 0) moved = 1;
+                        if (system("/tmp/sd/openfw_ptz rel 1 -6 440 >/dev/null 2>&1") == 0) moved = 1;
                     }
                     if (moved) cooldown_until = time(nullptr) + 2;
                 }

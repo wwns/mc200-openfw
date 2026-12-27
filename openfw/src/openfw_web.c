@@ -207,14 +207,14 @@ static void handle_get_config(int fd) {
 
 static void handle_set_config(int fd, const char *qs) {
     if (!qs) { send_resp(fd, "400 Bad Request", "application/json", "{\"ok\":false}", 12); return; }
-    char keys[32][64], vals[32][192];
+    char keys[64][64], vals[64][192];
     int count = 0;
 
     pthread_mutex_lock(&g_cfg_lock);
     FILE *f = fopen("/tmp/sd/openfw.conf", "r");
     if (f) {
         char line[256];
-        while (fgets(line, sizeof(line), f) && count < 32) {
+        while (fgets(line, sizeof(line), f) && count < 64) {
             if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
             char *eq = strchr(line, '=');
             if (!eq) continue;
@@ -254,7 +254,7 @@ static void handle_set_config(int fd, const char *qs) {
                 break;
             }
         }
-        if (!found && count < 32) {
+        if (!found && count < 64) {
             snprintf(keys[count], sizeof(keys[count]), "%s", kdec);
             snprintf(vals[count], sizeof(vals[count]), "%s", vdec);
             count++;
