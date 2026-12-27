@@ -122,17 +122,17 @@ static void load_config(const char* path) {
         else if (strcmp(k, "patrol_enable") == 0) g_patrol_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "motion_zone_cnt") == 0) g_mz_cnt = atoi(v);
         else if (strcmp(k, "motion_zone") == 0) {
-            int x1 = 0, y1 = 0, x2 = 100, y2 = 100, zp = 178, zt = 14;
-            int n = sscanf(v, "%d,%d,%d,%d,%d,%d", &x1, &y1, &x2, &y2, &zp, &zt);
-            if (n >= 4) { g_mz[0][0]=x1; g_mz[0][1]=y1; g_mz[0][2]=x2; g_mz[0][3]=y2; g_mz[0][4]=zp; g_mz[0][5]=zt; }
+            int x1 = 0, y1 = 0, x2 = 100, y2 = 100; double zp = 178.0, zt = 14.0;
+            int n = sscanf(v, "%d,%d,%d,%d,%lf,%lf", &x1, &y1, &x2, &y2, &zp, &zt);
+            if (n >= 4) { g_mz[0][0]=x1; g_mz[0][1]=y1; g_mz[0][2]=x2; g_mz[0][3]=y2; g_mz[0][4]=(int)(zp+0.5); g_mz[0][5]=(int)(zt+0.5); }
         } else if (strcmp(k, "motion_zone2") == 0) {
-            int x1 = 10, y1 = 10, x2 = 50, y2 = 50, zp = 178, zt = 14;
-            int n = sscanf(v, "%d,%d,%d,%d,%d,%d", &x1, &y1, &x2, &y2, &zp, &zt);
-            if (n >= 4) { g_mz[1][0]=x1; g_mz[1][1]=y1; g_mz[1][2]=x2; g_mz[1][3]=y2; g_mz[1][4]=zp; g_mz[1][5]=zt; }
+            int x1 = 10, y1 = 10, x2 = 50, y2 = 50; double zp = 178.0, zt = 14.0;
+            int n = sscanf(v, "%d,%d,%d,%d,%lf,%lf", &x1, &y1, &x2, &y2, &zp, &zt);
+            if (n >= 4) { g_mz[1][0]=x1; g_mz[1][1]=y1; g_mz[1][2]=x2; g_mz[1][3]=y2; g_mz[1][4]=(int)(zp+0.5); g_mz[1][5]=(int)(zt+0.5); }
         } else if (strcmp(k, "motion_zone3") == 0) {
-            int x1 = 50, y1 = 50, x2 = 90, y2 = 90, zp = 178, zt = 14;
-            int n = sscanf(v, "%d,%d,%d,%d,%d,%d", &x1, &y1, &x2, &y2, &zp, &zt);
-            if (n >= 4) { g_mz[2][0]=x1; g_mz[2][1]=y1; g_mz[2][2]=x2; g_mz[2][3]=y2; g_mz[2][4]=zp; g_mz[2][5]=zt; }
+            int x1 = 50, y1 = 50, x2 = 90, y2 = 90; double zp = 178.0, zt = 14.0;
+            int n = sscanf(v, "%d,%d,%d,%d,%lf,%lf", &x1, &y1, &x2, &y2, &zp, &zt);
+            if (n >= 4) { g_mz[2][0]=x1; g_mz[2][1]=y1; g_mz[2][2]=x2; g_mz[2][3]=y2; g_mz[2][4]=(int)(zp+0.5); g_mz[2][5]=(int)(zt+0.5); }
         }
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
         else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
