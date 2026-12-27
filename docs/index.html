@@ -196,7 +196,7 @@
 <body>
   <main class="container">
     <header>
-      <span class="badge">Ingenic T23 • SC2331 • TMI8150B • WQ9001</span>
+      <span class="badge">v0.2.0 • Ingenic T23N • SC2331 • TMI8150B • ESP32 / WQ9001</span>
       <h1>Mercusys MC200 (EU V1) — OpenFW</h1>
       <p class="lead">
         Cloud-free, non-destructive OpenFW runtime booted from microSD and a local Windows 11 PySide6 configurator for the Mercusys MC200 IP camera.
@@ -211,30 +211,34 @@
       <h2 id="features-heading" class="section-title">Features</h2>
       <div class="grid">
         <article class="card">
-          <h2>RTSP H.264 Stream</h2>
-          <p><code>openfw_rtsp</code> streams 1080p @ 25 fps over RTSP (<code>/ch0</code>) using <code>live555</code> + <code>libimp.so</code>, with JPEG snapshots and SD segment recording.</p>
+          <h2>RTSP H.264 + PCMA Audio</h2>
+          <p><code>openfw_rtsp</code> streams 1080p @ 15/25/30 fps + 8 kHz PCMA audio over RTSP (<code>/ch0</code>), 15 fps RAM MJPEG (<code>/stream.mjpg</code>), and SD segment recording.</p>
         </article>
         <article class="card">
-          <h2>Embedded Web UI (:80)</h2>
-          <p><code>openfw_web</code> serves a fast local dashboard with live JPEG preview, PTZ directional controls + Center, IR-Cut toggle, and ISP tuning.</p>
+          <h2>Stitch Pro Web UI (:80)</h2>
+          <p><code>openfw_web</code> serves a dark NVR console with 1x–9x digital zoom, Day/Night + IR LED (GPIO 49), continuous Siren (GPIO 63), and Privacy blackout + 360° scan.</p>
         </article>
         <article class="card">
-          <h2>Silent PTZ &amp; Factory Center</h2>
-          <p><code>openfw_ptz</code> drives <code>/dev/tmi8150b</code> with <code>oem.config</code> motor parameters, quick homing, and exact factory center calibration.</p>
+          <h2>World-Anchored IVS &amp; Patrol</h2>
+          <p>Hardware <code>IMP_IVS_Move</code> with 1–3 touch/mouse-drawn zones anchored in room space via rectilinear <code>tan(&theta;)</code> projection, proportional PTZ tracking, and zone Patrol.</p>
         </article>
         <article class="card">
-          <h2>PC Configurator (Win 11)</h2>
-          <p><code>mc200_pc_app</code> provisions Wi-Fi, RTSP/ONVIF credentials, and diagnostics locally without vendor cloud or mobile apps.</p>
+          <h2>SD Browser &amp; Cloudflare R2</h2>
+          <p>Browse, download, or delete microSD recordings directly in the Web/PC UI, or enable <code>openfw_r2</code> for automatic SigV4 HTTPS uploads to Cloudflare R2.</p>
+        </article>
+        <article class="card">
+          <h2>Windows 11 PC App (v0.2.0)</h2>
+          <p><code>MercusysMC200.exe</code> / <code>MercusysMC200_Setup.exe</code> includes an <code>OpenFW :80 / Stock :443</code> switcher, parallel LAN <code>/24</code> scanner, live RTSP PCMA audio, PNG snapshots, and motion alerts.</p>
         </article>
       </div>
     </section>
 
     <section aria-labelledby="quickstart-heading">
       <h2 id="quickstart-heading" class="section-title">Quick Start (microSD Boot)</h2>
-      <pre><code>1. Extract openfw-mc200-sd-v0.1.0.tar.gz onto a FAT32 microSD card.
+      <pre><code>1. Extract openfw-mc200-sd-v0.2.0.tar.gz onto a FAT32 microSD card.
 2. Add your Wi-Fi credentials in wpa.conf and static IP in boot_openfw.sh.
 3. Boot from microSD via U-Boot / auto_boot_openfw.ps1 (flash remains untouched).
-4. Open http://&lt;CAMERA_IP&gt;/ or rtsp://&lt;CAMERA_IP&gt;/ch0.</code></pre>
+4. Open http://&lt;CAMERA_IP&gt;/, rtsp://&lt;CAMERA_IP&gt;/ch0, or run MercusysMC200_Setup.exe on Windows 11.</code></pre>
     </section>
 
     <footer>
