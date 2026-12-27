@@ -17,6 +17,7 @@ typedef struct {
 typedef struct {
     FILE *fp;
     char path[160];
+    char tmp_path[176];
     uint16_t width;
     uint16_t height;
     uint32_t timescale;
@@ -63,12 +64,21 @@ static inline void mp4_box_end(FILE *fp, long pos) {
 }
 
 static inline mp4_mux_t *mp4_open(const char *path, uint16_t width, uint16_t height) {
-    FILE *fp = fopen(path, "wb");
+    char tmp_path[176];
+    const char *sl = strrchr(path, '/');
+    if (sl) {
+        size_t dlen = (size_t)(sl - path + 1);
+        snprintf(tmp_path, sizeof(tmp_path), "%.*s.tmp_%s", (int)dlen, path, sl + 1);
+    } else {
+        snprintf(tmp_path, sizeof(tmp_path), ".tmp_%s", path);
+    }
+    FILE *fp = fopen(tmp_path, "wb");
     if (!fp) return NULL;
     mp4_mux_t *m = (mp4_mux_t *)calloc(1, sizeof(mp4_mux_t));
-    if (!m) { fclose(fp); return NULL; }
+    if (!m) { fclose(fp); unlink(tmp_path); return NULL; }
     m->fp = fp;
     snprintf(m->path, sizeof(m->path), "%s", path);
+    snprintf(m->tmp_path, sizeof(m->tmp_path), "%s", tmp_path);
     m->width = width ? width : 1920;
     m->height = height ? height : 1080;
     m->timescale = 90000;
@@ -166,7 +176,7 @@ static inline void mp4_close(mp4_mux_t *m) {
 
     if (m->count == 0 || m->sps_len < 4 || m->pps_len == 0) {
         fclose(fp);
-        unlink(m->path);
+        unlink(m->tmp_path);
         free(m->samples);
         free(m);
         return;
@@ -369,6 +379,7 @@ static inline void mp4_close(mp4_mux_t *m) {
 
     fflush(fp);
     fclose(fp);
+    rename(m->tmp_path, m->path);
     free(m->samples);
     free(m);
 }
