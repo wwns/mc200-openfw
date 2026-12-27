@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.camera_client import CameraClient
+from app.openfw_panel import OpenFWPanel
 from app.config import (
     CameraProfile,
     export_profiles_file,
@@ -1385,6 +1386,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_image_tab(), "")
         self.tabs.addTab(self._build_network_sd_tab(), "")
         self.tabs.addTab(self._build_console_tab(), "")
+        self.openfw_panel = OpenFWPanel(lambda: self.host_edit.text().strip())
+        self.tabs.addTab(self.openfw_panel, "OpenFW")
         return self.tabs
 
     def _build_control_tab(self) -> QWidget:
@@ -2914,6 +2917,8 @@ class MainWindow(QMainWindow):
         self._event_poll_timer.stop()
         self._persist_current_profile()
         self.on_stop_video()
+        if hasattr(self, "openfw_panel"):
+            self.openfw_panel.disconnect_openfw()
         self.bridge.shutdown()
         super().closeEvent(event)
 

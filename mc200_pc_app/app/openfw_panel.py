@@ -1,0 +1,719 @@
+"""PySide6 OpenFW Control, Live MJPEG, World-Anchored Zones, PTZ, and SD/R2 Panel."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPen, QPixmap, QWheelEvent
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .openfw_client import OpenFWClient, parse_zone_tuple, project_zone_rect
+
+
+ZONE_COLORS = [
+    QColor(56, 189, 248),   # Sky
+    QColor(245, 158, 11),   # Amber
+    QColor(16, 185, 129),   # Emerald
+]
+
+
+class OpenFWVideoWidget(QWidget):
+    """Live MJPEG canvas with 1x-9x digital zoom, pan, and drag-to-draw world-anchored zones."""
+
+    zone_drawn = Signal(int, int, int, int)
+    zoom_changed = Signal(float)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(420, 240)
+        self.setMouseTracking(True)
+        self._pixmap: Optional[QPixmap] = None
+        self._privacy = False
+        self._status_text = "OpenFW: rozłączony (wpisz IP i kliknij Połącz)"
+
+        self.zoom = 1.0
+        self.pan_x = 0.0
+        self.pan_y = 0.0
+        self._dragging_pan = False
+        self._pan_start = QPoint()
+
+        self.show_zones = True
+        self.zone_count = 1
+        self.active_zone = 0
+        self.cur_pan = 178.0
+        self.cur_tilt = 15.0
+        self.zones: List[List[float]] = [
+            [0.0, 0.0, 100.0, 100.0, 178.0, 14.0],
+            [10.0, 10.0, 50.0, 50.0, 178.0, 14.0],
+            [50.0, 50.0, 90.0, 90.0, 178.0, 14.0],
+        ]
+        self._drawing_zone = False
+        self._draw_p0 = (0, 0)
+
+    def set_frame(self, jpeg_bytes: bytes) -> None:
+        img = QImage.fromData(jpeg_bytes, "JPG")
+        if not img.isNull():
+            self._pixmap = QPixmap.fromImage(img)
+            self._privacy = False
+            self.update()
+
+    def set_privacy(self, enabled: bool) -> None:
+        self._privacy = enabled
+        if enabled:
+            self._pixmap = None
+            self._status_text = "Tryb Prywatny (ON) — brak obrazu"
+        self.update()
+
+    def set_status_text(self, text: str) -> None:
+        self._status_text = text
+        self.update()
+
+    def set_zoom(self, value: float) -> None:
+        self.zoom = max(1.0, min(9.0, float(value)))
+        if self.zoom <= 1.01:
+            self.zoom = 1.0
+            self.pan_x = 0.0
+            self.pan_y = 0.0
+        self.setCursor(Qt.CrossCursor if (self.zoom <= 1.0 and self.show_zones) else Qt.OpenHandCursor)
+        self.zoom_changed.emit(self.zoom)
+        self.update()
+
+    def _video_rect(self) -> QRect:
+        w, h = self.width(), self.height()
+        target_w = w
+        target_h = int(w * 9 / 16)
+        if target_h > h:
+            target_h = h
+            target_w = int(h * 16 / 9)
+        return QRect((w - target_w) // 2, (h - target_h) // 2, max(1, target_w), max(1, target_h))
+
+    def _pt_to_pct(self, pos: QPoint) -> tuple[int, int]:
+        vr = self._video_rect()
+        px = max(0, min(100, round(((pos.x() - vr.left()) / vr.width()) * 100)))
+        py = max(0, min(100, round(((pos.y() - vr.top()) / vr.height()) * 100)))
+        return px, py
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = 0.5 if event.angleDelta().y() > 0 else -0.5
+        self.set_zoom(self.zoom + delta)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.LeftButton:
+            return
+        pos = event.position().toPoint()
+        if self.zoom <= 1.0 and self.show_zones:
+            self._drawing_zone = True
+            self._draw_p0 = self._pt_to_pct(pos)
+            return
+        if self.zoom > 1.0:
+            self._dragging_pan = True
+            self._pan_start = pos
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position().toPoint()
+        if self._drawing_zone:
+            x0, y0 = self._draw_p0
+            x1, y1 = self._pt_to_pct(pos)
+            zx1 = min(x0, x1)
+            zy1 = min(y0, y1)
+            zx2 = max(zx1 + 5, min(100, max(x0, x1)))
+            zy2 = max(zy1 + 5, min(100, max(y0, y1)))
+            zi = self.active_zone
+            self.zones[zi] = [float(zx1), float(zy1), float(zx2), float(zy2), self.cur_pan, self.cur_tilt]
+            self.zone_drawn.emit(zx1, zy1, zx2, zy2)
+            self.update()
+            return
+        if self._dragging_pan and self.zoom > 1.0:
+            dx = pos.x() - self._pan_start.x()
+            dy = pos.y() - self._pan_start.y()
+            self._pan_start = pos
+            max_ox = self.width() * (self.zoom - 1.0) * 0.5
+            max_oy = self.height() * (self.zoom - 1.0) * 0.5
+            self.pan_x = max(-max_ox, min(max_ox, self.pan_x + dx))
+            self.pan_y = max(-max_oy, min(max_oy, self.pan_y + dy))
+            self.update()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drawing_zone = False
+            self._dragging_pan = False
+            self.setCursor(Qt.CrossCursor if (self.zoom <= 1.0 and self.show_zones) else Qt.OpenHandCursor)
+
+    def paintEvent(self, event: Any) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(2, 6, 23))
+        vr = self._video_rect()
+
+        if self._pixmap is not None and not self._privacy:
+            painter.save()
+            painter.setClipRect(vr)
+            if self.zoom > 1.0:
+                cx, cy = vr.center().x() + self.pan_x, vr.center().y() + self.pan_y
+                zw = vr.width() * self.zoom
+                zh = vr.height() * self.zoom
+                target = QRect(int(cx - zw / 2), int(cy - zh / 2), int(zw), int(zh))
+                painter.drawPixmap(target, self._pixmap)
+            else:
+                painter.drawPixmap(vr, self._pixmap)
+            painter.restore()
+        else:
+            painter.setPen(QColor(148, 163, 184))
+            painter.drawText(vr, Qt.AlignCenter, self._status_text)
+
+        if self.show_zones and not self._privacy and self.zoom <= 1.0:
+            for i in range(min(3, max(1, self.zone_count))):
+                rect_pct = project_zone_rect(self.zones[i], self.cur_pan, self.cur_tilt)
+                if rect_pct is None:
+                    continue
+                x1, y1, x2, y2 = rect_pct
+                rx = vr.left() + int((x1 / 100.0) * vr.width())
+                ry = vr.top() + int((y1 / 100.0) * vr.height())
+                rw = max(4, int(((x2 - x1) / 100.0) * vr.width()))
+                rh = max(4, int(((y2 - y1) / 100.0) * vr.height()))
+                col = ZONE_COLORS[i]
+                pen = QPen(col, 2, Qt.SolidLine if i == self.active_zone else Qt.DashLine)
+                painter.setPen(pen)
+                painter.fillRect(rx, ry, rw, rh, QColor(col.red(), col.green(), col.blue(), 36))
+                painter.drawRect(rx, ry, rw, rh)
+                painter.drawText(rx + 6, ry + 16, str(i + 1))
+
+
+class OpenFWPanel(QWidget):
+    """Full OpenFW :80 control tab for mc200_pc_app."""
+
+    _sig_frame = Signal(bytes)
+    _sig_stream_err = Signal(str)
+    _sig_status = Signal(object)
+    _sig_config = Signal(object)
+    _sig_recs = Signal(object)
+    _sig_msg = Signal(str)
+
+    def __init__(self, get_host_fn: Callable[[], str], parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._get_host = get_host_fn
+        self.client = OpenFWClient()
+        self._stream_stop = threading.Event()
+        self._stream_thread: Optional[threading.Thread] = None
+        self._connected = False
+        self._siren_on = False
+        self._privacy_on = False
+
+        self._sig_frame.connect(self._on_frame)
+        self._sig_stream_err.connect(self._on_stream_err)
+        self._sig_status.connect(self._on_status)
+        self._sig_config.connect(self._on_config)
+        self._sig_recs.connect(self._on_recs)
+        self._sig_msg.connect(lambda m: self.lbl_msg.setText(m))
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(1000)
+        self._poll_timer.timeout.connect(self._poll_status)
+
+        self._build_ui()
+
+    def _run_bg(self, fn: Callable[[], None]) -> None:
+        threading.Thread(target=fn, daemon=True).start()
+
+    def _sync_host(self) -> bool:
+        host = self._get_host().strip()
+        if not host:
+            QMessageBox.warning(self, "OpenFW", "Wpisz adres IP kamery w górnym pasku.")
+            return False
+        self.client.host = host
+        return True
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(4, 4, 4, 4)
+        root.setSpacing(6)
+
+        # Top connection & telemetry bar
+        top = QHBoxLayout()
+        self.btn_connect = QPushButton("Połącz OpenFW (:80)")
+        self.btn_disconnect = QPushButton("Stop")
+        self.btn_disconnect.setProperty("secondary", True)
+        self.btn_connect.clicked.connect(self.connect_openfw)
+        self.btn_disconnect.clicked.connect(self.disconnect_openfw)
+        self.lbl_telem = QLabel("PAN 178° / TILT 15° | RAM: - | SD: - | R2: OFF")
+        self.lbl_telem.setStyleSheet("color:#94a3b8; font-family:Consolas,monospace; font-size:12px;")
+        top.addWidget(self.btn_connect)
+        top.addWidget(self.btn_disconnect)
+        top.addWidget(self.lbl_telem, 1)
+        root.addLayout(top)
+
+        # Live video + zoom bar
+        self.video = OpenFWVideoWidget()
+        self.video.setFixedHeight(260)
+        self.video.zone_drawn.connect(self._on_zone_drawn)
+        self.video.zoom_changed.connect(self._on_zoom_changed)
+        root.addWidget(self.video)
+
+        zbar = QHBoxLayout()
+        self.lbl_zoom = QLabel("Zoom: 1.0x")
+        self.slider_zoom = QSlider(Qt.Horizontal)
+        self.slider_zoom.setRange(10, 90)
+        self.slider_zoom.setValue(10)
+        self.slider_zoom.valueChanged.connect(lambda v: self.video.set_zoom(v / 10.0))
+        btn_zreset = QPushButton("Reset 1x")
+        btn_zreset.setProperty("secondary", True)
+        btn_zreset.clicked.connect(lambda: self.video.set_zoom(1.0))
+        self.lbl_msg = QLabel("")
+        self.lbl_msg.setStyleSheet("color:#38bdf8;")
+        zbar.addWidget(self.lbl_zoom)
+        zbar.addWidget(self.slider_zoom, 1)
+        zbar.addWidget(btn_zreset)
+        zbar.addWidget(self.lbl_msg)
+        root.addLayout(zbar)
+
+        # Sub-tabs for OpenFW controls
+        sub = QTabWidget()
+        sub.addTab(self._build_ptz_cam_tab(), "PTZ / Obraz / Audio")
+        sub.addTab(self._build_ivs_tab(), "Strefy i Detekcja IVS")
+        sub.addTab(self._build_sd_r2_tab(), "Nagrania SD i R2")
+        root.addWidget(sub, 1)
+
+    def _build_ptz_cam_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        w = QWidget()
+        lay = QVBoxLayout(w)
+
+        # PTZ + Quick actions
+        grp_ptz = QGroupBox("PTZ, Prywatność i Syrena")
+        ptz_row = QHBoxLayout(grp_ptz)
+        dpad = QGridLayout()
+        b_up = QPushButton("▲")
+        b_dn = QPushButton("▼")
+        b_lt = QPushButton("◀")
+        b_rt = QPushButton("▶")
+        b_ct = QPushButton("Center")
+        for b in (b_up, b_dn, b_lt, b_rt, b_ct):
+            b.setProperty("secondary", True)
+        b_up.clicked.connect(lambda: self._send_ptz(motor=1, direction=1))
+        b_dn.clicked.connect(lambda: self._send_ptz(motor=1, direction=-1))
+        b_lt.clicked.connect(lambda: self._send_ptz(motor=0, direction=1))
+        b_rt.clicked.connect(lambda: self._send_ptz(motor=0, direction=-1))
+        b_ct.clicked.connect(lambda: self._send_ptz(center=True))
+        dpad.addWidget(b_up, 0, 1)
+        dpad.addWidget(b_lt, 1, 0)
+        dpad.addWidget(b_ct, 1, 1)
+        dpad.addWidget(b_rt, 1, 2)
+        dpad.addWidget(b_dn, 2, 1)
+        ptz_row.addLayout(dpad)
+
+        act_col = QVBoxLayout()
+        self.btn_privacy = QPushButton("Prywatność: OFF")
+        self.btn_privacy.setProperty("secondary", True)
+        self.btn_privacy.clicked.connect(self._toggle_privacy)
+        self.btn_siren = QPushButton("Syrena: OFF")
+        self.btn_siren.setProperty("danger", True)
+        self.btn_siren.clicked.connect(self._toggle_siren)
+        self.cmb_siren_type = QComboBox()
+        self.cmb_siren_type.addItems(["0: Syrena", "1: Red Alert", "2: Emergency", "3: Motion Alarm", "4: Dual-Tone"])
+        act_col.addWidget(self.btn_privacy)
+        act_col.addWidget(self.btn_siren)
+        act_col.addWidget(self.cmb_siren_type)
+        ptz_row.addLayout(act_col)
+        lay.addWidget(grp_ptz)
+
+        # Stream, Day/Night & Audio
+        grp_cam = QGroupBox("Strumień, Dzień/Noc i Audio")
+        form = QFormLayout(grp_cam)
+        self.cmb_fps = QComboBox()
+        self.cmb_fps.addItems(["15", "25", "30"])
+        self.cmb_fps.setCurrentText("25")
+        self.spn_bitrate = QSpinBox()
+        self.spn_bitrate.setRange(512, 6144)
+        self.spn_bitrate.setSingleStep(512)
+        self.spn_bitrate.setValue(2048)
+        self.cmb_night = QComboBox()
+        self.cmb_night.addItems(["0: Dzień", "1: Noc", "2: Auto"])
+        self.cmb_night.setCurrentIndex(2)
+        self.cmb_ir = QComboBox()
+        self.cmb_ir.addItems(["0: OFF", "1: ON", "2: Auto"])
+        self.cmb_ir.setCurrentIndex(2)
+        self.chk_hflip = QCheckBox("Odbicie poziome (HFlip)")
+        self.chk_vflip = QCheckBox("Odbicie pionowe (VFlip)")
+        self.chk_mic = QCheckBox("Mikrofon RTSP ON")
+        self.chk_mic.setChecked(True)
+        self.spn_mic_vol = QSpinBox()
+        self.spn_mic_vol.setRange(0, 100)
+        self.spn_mic_vol.setValue(75)
+        self.spn_spk_vol = QSpinBox()
+        self.spn_spk_vol.setRange(0, 100)
+        self.spn_spk_vol.setValue(85)
+
+        form.addRow("FPS:", self.cmb_fps)
+        form.addRow("Bitrate (kbps):", self.spn_bitrate)
+        form.addRow("Tryb Dzień/Noc:", self.cmb_night)
+        form.addRow("IR LED (GPIO 49):", self.cmb_ir)
+        form.addRow("", self.chk_hflip)
+        form.addRow("", self.chk_vflip)
+        form.addRow("", self.chk_mic)
+        form.addRow("Głośność mikrofonu:", self.spn_mic_vol)
+        form.addRow("Głośność głośnika:", self.spn_spk_vol)
+
+        btn_save_cam = QPushButton("Zapisz ustawienia kamery i audio")
+        btn_save_cam.clicked.connect(self._save_cam_cfg)
+        form.addRow(btn_save_cam)
+        lay.addWidget(grp_cam)
+        lay.addStretch()
+        scroll.setWidget(w)
+        return scroll
+
+    def _build_ivs_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        form = QFormLayout()
+
+        self.chk_motion = QCheckBox("Detekcja ruchu (IMP_IVS_Move)")
+        self.chk_track = QCheckBox("Śledzenie celu PTZ")
+        self.chk_patrol = QCheckBox("Patrol stref")
+        self.chk_motion_siren = QCheckBox("Auto-syrena przy ruchu")
+        self.chk_show_zones = QCheckBox("Pokaż strefy na wideo (rysuj myszką)")
+        self.chk_show_zones.setChecked(True)
+        self.chk_show_zones.toggled.connect(self._on_zone_ui_changed)
+
+        self.spn_sense = QSpinBox()
+        self.spn_sense.setRange(0, 4)
+        self.spn_sense.setValue(4)
+        self.cmb_zone_cnt = QComboBox()
+        self.cmb_zone_cnt.addItems(["1", "2", "3"])
+        self.cmb_zone_cnt.currentIndexChanged.connect(self._on_zone_ui_changed)
+        self.cmb_active_zone = QComboBox()
+        self.cmb_active_zone.addItems(["Strefa 1", "Strefa 2", "Strefa 3"])
+        self.cmb_active_zone.currentIndexChanged.connect(self._on_zone_ui_changed)
+
+        form.addRow("", self.chk_motion)
+        form.addRow("", self.chk_track)
+        form.addRow("", self.chk_patrol)
+        form.addRow("", self.chk_motion_siren)
+        form.addRow("", self.chk_show_zones)
+        form.addRow("Czułość (0–4):", self.spn_sense)
+        form.addRow("Liczba stref:", self.cmb_zone_cnt)
+        form.addRow("Aktywna strefa:", self.cmb_active_zone)
+        lay.addLayout(form)
+
+        row_btns = QHBoxLayout()
+        btn_full = QPushButton("Pełny kadr")
+        btn_full.setProperty("secondary", True)
+        btn_full.clicked.connect(self._set_full_zone)
+        btn_save_ivs = QPushButton("Zapisz strefy i detekcję")
+        btn_save_ivs.clicked.connect(self._save_ivs_cfg)
+        row_btns.addWidget(btn_full)
+        row_btns.addWidget(btn_save_ivs)
+        lay.addLayout(row_btns)
+        lay.addStretch()
+        return w
+
+    def _build_sd_r2_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+
+        top = QHBoxLayout()
+        btn_ref = QPushButton("Odśwież nagrania SD")
+        btn_ref.setProperty("secondary", True)
+        btn_ref.clicked.connect(self._refresh_recs)
+        btn_dl = QPushButton("Pobierz zaznaczone")
+        btn_dl.clicked.connect(self._download_selected_rec)
+        btn_del = QPushButton("Usuń zaznaczone")
+        btn_del.setProperty("danger", True)
+        btn_del.clicked.connect(self._delete_selected_rec)
+        top.addWidget(btn_ref)
+        top.addWidget(btn_dl)
+        top.addWidget(btn_del)
+        lay.addLayout(top)
+
+        self.tbl_recs = QTableWidget(0, 2)
+        self.tbl_recs.setHorizontalHeaderLabels(["Plik", "Rozmiar (KB)"])
+        self.tbl_recs.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tbl_recs.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_recs.setSelectionMode(QTableWidget.SingleSelection)
+        lay.addWidget(self.tbl_recs, 1)
+
+        grp_r2 = QGroupBox("Nagrywanie SD i Cloudflare R2")
+        rf = QFormLayout(grp_r2)
+        self.chk_sd_rec = QCheckBox("Nagrywanie na kartę SD")
+        self.chk_sd_rec.setChecked(True)
+        self.chk_r2_en = QCheckBox("Automatyczny upload do Cloudflare R2")
+        self.ed_r2_ep = QLineEdit()
+        self.ed_r2_ep.setPlaceholderText("https://<account_id>.r2.cloudflarestorage.com")
+        self.ed_r2_bucket = QLineEdit()
+        self.ed_r2_prefix = QLineEdit()
+        self.ed_r2_ak = QLineEdit()
+        self.ed_r2_sk = QLineEdit()
+        self.ed_r2_sk.setEchoMode(QLineEdit.Password)
+        btn_save_r2 = QPushButton("Zapisz SD i R2")
+        btn_save_r2.clicked.connect(self._save_sd_r2_cfg)
+
+        rf.addRow("", self.chk_sd_rec)
+        rf.addRow("", self.chk_r2_en)
+        rf.addRow("R2 Endpoint:", self.ed_r2_ep)
+        rf.addRow("R2 Bucket:", self.ed_r2_bucket)
+        rf.addRow("R2 Prefix:", self.ed_r2_prefix)
+        rf.addRow("Access Key:", self.ed_r2_ak)
+        rf.addRow("Secret Key:", self.ed_r2_sk)
+        rf.addRow(btn_save_r2)
+        lay.addWidget(grp_r2)
+        return w
+
+    def connect_openfw(self) -> None:
+        if not self._sync_host():
+            return
+        self.disconnect_openfw()
+        self._connected = True
+        self._stream_stop.clear()
+        self.video.set_status_text("Łączenie z OpenFW...")
+        self._poll_timer.start()
+
+        def _init() -> None:
+            try:
+                cfg = self.client.get_config()
+                self._sig_config.emit(cfg)
+                st = self.client.get_status()
+                self._sig_status.emit(st)
+                recs = self.client.list_recordings()
+                self._sig_recs.emit(recs)
+            except Exception as exc:
+                self._sig_msg.emit(f"Błąd OpenFW: {exc}")
+
+        self._run_bg(_init)
+        self._stream_thread = threading.Thread(
+            target=self.client.stream_mjpeg,
+            args=(self._stream_stop, self._sig_frame.emit, self._sig_stream_err.emit),
+            daemon=True,
+        )
+        self._stream_thread.start()
+
+    def disconnect_openfw(self) -> None:
+        self._connected = False
+        self._poll_timer.stop()
+        self._stream_stop.set()
+        self.video.set_status_text("OpenFW: zatrzymano podgląd")
+
+    def _poll_status(self) -> None:
+        if not self._connected:
+            return
+        self._run_bg(lambda: self._safe_status_fetch())
+
+    def _safe_status_fetch(self) -> None:
+        try:
+            self._sig_status.emit(self.client.get_status())
+        except Exception:
+            pass
+
+    def _on_frame(self, data: bytes) -> None:
+        self.video.set_frame(data)
+
+    def _on_stream_err(self, err: str) -> None:
+        self.video.set_status_text(err)
+
+    def _on_zoom_changed(self, zm: float) -> None:
+        self.lbl_zoom.setText(f"Zoom: {zm:.1f}x")
+        self.slider_zoom.blockSignals(True)
+        self.slider_zoom.setValue(int(round(zm * 10)))
+        self.slider_zoom.blockSignals(False)
+
+    def _on_zone_drawn(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        self.lbl_msg.setText(f"Strefa {self.video.active_zone + 1}: {x1},{y1} → {x2},{y2}")
+
+    def _on_zone_ui_changed(self) -> None:
+        self.video.show_zones = self.chk_show_zones.isChecked()
+        self.video.zone_count = int(self.cmb_zone_cnt.currentText() or "1")
+        self.video.active_zone = self.cmb_active_zone.currentIndex()
+        self.video.set_zoom(self.video.zoom)
+
+    def _set_full_zone(self) -> None:
+        zi = self.cmb_active_zone.currentIndex()
+        self.video.zones[zi] = [0.0, 0.0, 100.0, 100.0, self.video.cur_pan, self.video.cur_tilt]
+        self.video.update()
+
+    def _on_status(self, st: Dict[str, Any]) -> None:
+        pan = float(st.get("pan", 178.0))
+        tilt = float(st.get("tilt", 15.0))
+        self.video.cur_pan = pan
+        self.video.cur_tilt = tilt
+        self._siren_on = bool(st.get("siren", 0))
+        self._privacy_on = bool(st.get("privacy", 0))
+        self.btn_siren.setText("Syrena: ON" if self._siren_on else "Syrena: OFF")
+        self.btn_privacy.setText("Prywatność: ON" if self._privacy_on else "Prywatność: OFF")
+        self.video.set_privacy(self._privacy_on)
+        self.video.update()
+        mot = "RUCH!" if st.get("motion") else f"OK ({st.get('motion_count', 0)})"
+        self.lbl_telem.setText(
+            f"PAN {round(pan)}° / TILT {round(tilt)}° | RAM {st.get('mem_free_kb', '-')} KB | "
+            f"SD {st.get('sd_free_mb', '-')} MB | IVS {mot} | R2 {st.get('r2_status', 'OFF')}"
+        )
+
+    def _on_config(self, cfg: Dict[str, Any]) -> None:
+        self.cmb_fps.setCurrentText(str(cfg.get("fps", "25")))
+        self.spn_bitrate.setValue(int(cfg.get("bitrate", 2048)))
+        self.cmb_night.setCurrentIndex(max(0, min(2, int(cfg.get("night_mode", 2)))))
+        self.cmb_ir.setCurrentIndex(max(0, min(2, int(cfg.get("ir_led_mode", 2)))))
+        self.chk_hflip.setChecked(str(cfg.get("hflip", "0")) == "1")
+        self.chk_vflip.setChecked(str(cfg.get("vflip", "0")) == "1")
+        self.chk_mic.setChecked(str(cfg.get("mic_enable", "1")) == "1")
+        self.spn_mic_vol.setValue(int(cfg.get("mic_vol", 75)))
+        self.spn_spk_vol.setValue(int(cfg.get("spk_vol", 85)))
+        self.cmb_siren_type.setCurrentIndex(max(0, min(4, int(cfg.get("siren_type", 0)))))
+
+        self.chk_motion.setChecked(str(cfg.get("motion_enable", "0")) == "1")
+        self.chk_track.setChecked(str(cfg.get("target_track", "0")) == "1")
+        self.chk_patrol.setChecked(str(cfg.get("patrol_enable", "0")) == "1")
+        self.chk_motion_siren.setChecked(str(cfg.get("motion_siren", "0")) == "1")
+        self.spn_sense.setValue(max(0, min(4, int(cfg.get("motion_sense", 4)))))
+        self.cmb_zone_cnt.setCurrentText(str(cfg.get("motion_zone_cnt", "1")))
+
+        for idx, key in enumerate(("motion_zone", "motion_zone2", "motion_zone3")):
+            if key in cfg and cfg[key]:
+                self.video.zones[idx] = parse_zone_tuple(cfg[key], self.video.cur_pan, self.video.cur_tilt)
+        self._on_zone_ui_changed()
+
+        self.chk_sd_rec.setChecked(str(cfg.get("sd_rec_enable", "1")) == "1")
+        self.chk_r2_en.setChecked(str(cfg.get("r2_enable", "0")) == "1")
+        self.ed_r2_ep.setText(str(cfg.get("r2_endpoint", "")))
+        self.ed_r2_bucket.setText(str(cfg.get("r2_bucket", "")))
+        self.ed_r2_prefix.setText(str(cfg.get("r2_prefix", "")))
+        self.ed_r2_ak.setText(str(cfg.get("r2_access_key", "")))
+        self.ed_r2_sk.setText("")
+
+    def _send_ptz(self, *, center: bool = False, motor: int = 0, direction: int = 1) -> None:
+        if not self._sync_host():
+            return
+        self._run_bg(lambda: self.client.ptz(center=center, motor=motor, direction=direction))
+        for delay in (200, 500, 900, 1400):
+            QTimer.singleShot(delay, self._poll_status)
+
+    def _toggle_privacy(self) -> None:
+        if not self._sync_host():
+            return
+        nxt = not self._privacy_on
+        self.video.set_privacy(nxt)
+        self._run_bg(lambda: self._apply_set({"privacy_mode": 1 if nxt else 0}))
+        if not nxt and self._connected:
+            QTimer.singleShot(600, self.connect_openfw)
+
+    def _toggle_siren(self) -> None:
+        if not self._sync_host():
+            return
+        nxt = not self._siren_on
+        self._run_bg(lambda: self._sig_status.emit(self.client.set_siren(nxt)))
+
+    def _apply_set(self, params: Dict[str, Any]) -> None:
+        try:
+            res = self.client.set_config(params)
+            self._sig_msg.emit("Zapisano" if res.get("ok") else "Błąd zapisu")
+            self._sig_status.emit(self.client.get_status())
+        except Exception as exc:
+            self._sig_msg.emit(f"Błąd: {exc}")
+
+    def _save_cam_cfg(self) -> None:
+        if not self._sync_host():
+            return
+        params = {
+            "fps": self.cmb_fps.currentText(),
+            "bitrate": self.spn_bitrate.value(),
+            "night_mode": self.cmb_night.currentIndex(),
+            "ir_led_mode": self.cmb_ir.currentIndex(),
+            "hflip": 1 if self.chk_hflip.isChecked() else 0,
+            "vflip": 1 if self.chk_vflip.isChecked() else 0,
+            "mic_enable": 1 if self.chk_mic.isChecked() else 0,
+            "mic_vol": self.spn_mic_vol.value(),
+            "spk_vol": self.spn_spk_vol.value(),
+            "siren_type": self.cmb_siren_type.currentIndex(),
+        }
+        self._run_bg(lambda: self._apply_set(params))
+
+    def _save_ivs_cfg(self) -> None:
+        if not self._sync_host():
+            return
+        def fmt(z: List[float]) -> str:
+            return f"{int(round(z[0]))},{int(round(z[1]))},{int(round(z[2]))},{int(round(z[3]))},{z[4]:.1f},{z[5]:.1f}"
+        params = {
+            "motion_enable": 1 if self.chk_motion.isChecked() else 0,
+            "target_track": 1 if self.chk_track.isChecked() else 0,
+            "patrol_enable": 1 if self.chk_patrol.isChecked() else 0,
+            "motion_siren": 1 if self.chk_motion_siren.isChecked() else 0,
+            "motion_sense": self.spn_sense.value(),
+            "motion_zone_cnt": self.cmb_zone_cnt.currentText(),
+            "motion_zone": fmt(self.video.zones[0]),
+            "motion_zone2": fmt(self.video.zones[1]),
+            "motion_zone3": fmt(self.video.zones[2]),
+        }
+        self._run_bg(lambda: self._apply_set(params))
+
+    def _refresh_recs(self) -> None:
+        if not self._sync_host():
+            return
+        self._run_bg(lambda: self._sig_recs.emit(self.client.list_recordings()))
+
+    def _on_recs(self, recs: List[Dict[str, Any]]) -> None:
+        self.tbl_recs.setRowCount(len(recs))
+        for r, item in enumerate(recs):
+            self.tbl_recs.setItem(r, 0, QTableWidgetItem(str(item.get("name", ""))))
+            self.tbl_recs.setItem(r, 1, QTableWidgetItem(str(item.get("size_kb", 0))))
+
+    def _download_selected_rec(self) -> None:
+        row = self.tbl_recs.currentRow()
+        if row < 0:
+            return
+        name = self.tbl_recs.item(row, 0).text()
+        dest, _ = QFileDialog.getSaveFileName(self, "Zapisz nagranie", name)
+        if not dest:
+            return
+        self._run_bg(lambda: self._do_dl(name, Path(dest)))
+
+    def _do_dl(self, name: str, dest: Path) -> None:
+        try:
+            nbytes = self.client.download_recording(name, dest)
+            self._sig_msg.emit(f"Pobrano {name} ({nbytes // 1024} KB)")
+        except Exception as exc:
+            self._sig_msg.emit(f"Błąd pobierania: {exc}")
+
+    def _delete_selected_rec(self) -> None:
+        row = self.tbl_recs.currentRow()
+        if row < 0:
+            return
+        name = self.tbl_recs.item(row, 0).text()
+        self._run_bg(lambda: (self.client.delete_recording(name), self._sig_recs.emit(self.client.list_recordings())))
+
+    def _save_sd_r2_cfg(self) -> None:
+        if not self._sync_host():
+            return
+        params: Dict[str, Any] = {
+            "sd_rec_enable": 1 if self.chk_sd_rec.isChecked() else 0,
+            "r2_enable": 1 if self.chk_r2_en.isChecked() else 0,
+            "r2_endpoint": self.ed_r2_ep.text().strip(),
+            "r2_bucket": self.ed_r2_bucket.text().strip(),
+            "r2_prefix": self.ed_r2_prefix.text().strip(),
+            "r2_access_key": self.ed_r2_ak.text().strip(),
+        }
+        sk = self.ed_r2_sk.text().strip()
+        if sk:
+            params["r2_secret_key"] = sk
+        self._run_bg(lambda: self._apply_set(params))
