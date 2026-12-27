@@ -812,6 +812,7 @@
             <button type="button" class="btn" id="btn-mode-day" data-mode="Dzień">Dzień</button>
             <button type="button" class="btn" id="btn-mode-night" data-mode="Noc B&amp;W">Noc B&amp;W</button>
             <button type="button" class="btn" id="btn-siren">Syrena: OFF</button>
+            <button type="button" class="btn" id="btn-privacy">Prywatność: OFF</button>
           </div>
 
           <div class="zoom-bar">
@@ -959,6 +960,7 @@
             <div class="toggles-row">
               <label class="toggle-chip"><span>Detekcja ruchu</span><input type="checkbox" id="motion_enable"></label>
               <label class="toggle-chip"><span>Śledzenie celu (PTZ)</span><input type="checkbox" id="target_track"></label>
+              <label class="toggle-chip"><span>Patrol stref</span><input type="checkbox" id="patrol_enable"></label>
               <label class="toggle-chip"><span>Syrena przy ruchu</span><input type="checkbox" id="motion_siren"></label>
               <label class="toggle-chip"><span>Pokaż strefę</span><input type="checkbox" id="show_zone" checked></label>
             </div>
@@ -1083,7 +1085,7 @@
 
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
-                    'motion_enable', 'target_track', 'motion_sense', 'motion_siren', 'motion_zone_cnt',
+                    'motion_enable', 'target_track', 'patrol_enable', 'privacy_mode', 'motion_sense', 'motion_siren', 'motion_zone_cnt',
                     'sd_rec_enable', 'sd_seg_sec', 'r2_enable', 'r2_endpoint', 'r2_bucket',
                     'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec'];
 
@@ -1199,8 +1201,18 @@
         });
       });
 
-      // Siren Toggle
-      let sirenOn = false;
+      // Siren & Privacy Toggle
+      let sirenOn = false, privacyOn = false;
+      const btnPrivacy = document.getElementById('btn-privacy');
+      function updatePrivacyBtn() {
+        btnPrivacy.textContent = privacyOn ? 'Prywatność: ON' : 'Prywatność: OFF';
+        btnPrivacy.classList.toggle('siren-on', privacyOn);
+      }
+      btnPrivacy.addEventListener('click', function () {
+        privacyOn = !privacyOn;
+        updatePrivacyBtn();
+        fetch('/api/set?privacy_mode=' + (privacyOn ? 1 : 0)).then(() => setTimeout(loadSt, 500));
+      });
       function updateSirenBtn() {
         btnSiren.textContent = sirenOn ? 'Syrena: ON' : 'Syrena: OFF';
         btnSiren.classList.toggle('siren-on', sirenOn);
@@ -1340,6 +1352,8 @@
           syncInputsFromZone();
           updateZoneBox();
           updateModeBtns(String(c.night_mode || '2'));
+          privacyOn = (String(c.privacy_mode || '0') === '1');
+          updatePrivacyBtn();
           const fpsEl = document.getElementById('fps');
           const brEl = document.getElementById('bitrate');
           if (fpsEl && brEl) {
@@ -1355,6 +1369,7 @@
           if (!el) return;
           p.set(k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
         });
+        p.set('privacy_mode', privacyOn ? '1' : '0');
         p.set('motion_zone', zones[0].join(','));
         p.set('motion_zone2', zones[1].join(','));
         p.set('motion_zone3', zones[2].join(','));

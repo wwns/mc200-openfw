@@ -74,6 +74,8 @@ static int g_motion_enable = 0;
 static int g_motion_sense = 2;
 static int g_motion_siren = 0;
 static int g_target_track = 0;
+static int g_privacy_mode = 0;
+static int g_patrol_enable = 0;
 static int g_mz_cnt = 1;
 static int g_mz[3][4] = {{0,0,100,100},{10,10,50,50},{50,50,90,90}};
 static int g_sd_rec_enable = 1;
@@ -116,6 +118,8 @@ static void load_config(const char* path) {
         else if (strcmp(k, "motion_sense") == 0) g_motion_sense = atoi(v);
         else if (strcmp(k, "motion_siren") == 0) g_motion_siren = atoi(v) ? 1 : 0;
         else if (strcmp(k, "target_track") == 0) g_target_track = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "privacy_mode") == 0) g_privacy_mode = atoi(v) ? 1 : 0;
+        else if (strcmp(k, "patrol_enable") == 0) g_patrol_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "motion_zone_cnt") == 0) g_mz_cnt = atoi(v);
         else if (strcmp(k, "motion_zone") == 0) {
             int x1 = 0, y1 = 0, x2 = 100, y2 = 100;
@@ -1186,6 +1190,30 @@ static void ptz_stop(int ptz_fd, uint32_t motor_id) {
     ioctl(ptz_fd, 0x8018de03, &msg);
 }
 
+static void ptz_abs_frac(int ptz_fd, uint32_t motor_id, int num, int den, uint16_t speed, uint32_t wait) {
+    if (ptz_fd < 0 || den <= 0) return;
+    struct {
+        int16_t angle_range; uint16_t max_speed; int32_t total_steps;
+        int32_t phy_min; int32_t phy_max; int16_t end_angle;
+        int8_t fwd; uint8_t pad; uint32_t motor_id;
+    } cap;
+    memset(&cap, 0, sizeof(cap));
+    cap.motor_id = motor_id;
+    if (ioctl(ptz_fd, 0x4018de00, &cap) < 0 || cap.total_steps <= 0) return;
+    int32_t target = (int32_t)(((int64_t)cap.total_steps * num) / den);
+    struct {
+        uint32_t cmd; uint32_t flags; uint16_t speed; uint16_t pad1;
+        int32_t delta_or_dir; uint32_t val4; uint32_t motor_id;
+    } msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.cmd = 1; // abs_move
+    msg.flags = wait ? 1 : 0;
+    msg.speed = speed > cap.max_speed ? cap.max_speed : speed;
+    msg.delta_or_dir = target;
+    msg.motor_id = motor_id;
+    ioctl(ptz_fd, 0x8018de03, &msg);
+}
+
 static void* ivs_thread_fn(void*) {
     unsigned int motion_count = 0;
     time_t last_motion_ts = 0;
@@ -1193,6 +1221,14 @@ static void* ivs_thread_fn(void*) {
     int pan_dir = 0, tilt_dir = 0;
     int64_t pan_stop_ms = 0, tilt_stop_ms = 0;
     bool auto_siren_active = false;
+    int prev_privacy = g_privacy_mode;
+    bool scan_active = false;
+    int scan_step = 0;
+    int64_t scan_step_end_ms = 0;
+    bool track_lock = false;
+    bool patrol_active = false;
+    int patrol_idx = 0;
+    int64_t next_patrol_ms = 0;
     int ptz_fd = open("/dev/tmi8150b", O_RDWR);
 
     while (g_running && g_ivs_ok) {
@@ -1202,7 +1238,63 @@ static void* ivs_thread_fn(void*) {
             build_ivs_param(&mparam);
             IMP_IVS_SetParam(0, &mparam);
         }
-        if (!g_motion_enable && !g_target_track) {
+
+        if (g_privacy_mode != prev_privacy) {
+            if (pan_dir != 0) { ptz_stop(ptz_fd, 0); pan_dir = 0; }
+            if (tilt_dir != 0) { ptz_stop(ptz_fd, 1); tilt_dir = 0; }
+            if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
+            if (g_privacy_mode) {
+                // Privacy ON: park Pan at center (178/340) and Tilt all the way down (0/70)
+                scan_active = false;
+                patrol_active = false;
+                track_lock = false;
+                unlink("/tmp/openfw_siren_on");
+                auto_siren_active = false;
+                ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
+                ptz_abs_frac(ptz_fd, 1, 0, 70, 440, 1);
+            } else {
+                // Privacy OFF: lift Tilt to level (15/70), start 360° scan for motion
+                ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
+                scan_active = true;
+                scan_step = 0;
+                scan_step_end_ms = 0;
+                patrol_active = false;
+                track_lock = false;
+            }
+            prev_privacy = g_privacy_mode;
+        }
+
+        if (g_privacy_mode) {
+            FILE* mf = fopen("/tmp/openfw_motion_state", "w");
+            if (mf) { fprintf(mf, "motion=0 count=%u last_ts=%ld\n", motion_count, (long)last_motion_ts); fclose(mf); }
+            usleep(250000);
+            continue;
+        }
+
+        if (scan_active) {
+            int64_t tms = now_ms();
+            if (scan_step_end_ms == 0) {
+                static const int scan_angles[6] = { 0, 68, 136, 204, 272, 340 };
+                if (scan_step < 6) {
+                    ptz_abs_frac(ptz_fd, 0, scan_angles[scan_step], 340, 440, 1);
+                    ignore_until_ms = now_ms() + 300;
+                    scan_step_end_ms = ignore_until_ms + 700;
+                } else {
+                    scan_active = false;
+                    ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
+                    patrol_active = true;
+                    patrol_idx = 0;
+                    next_patrol_ms = now_ms() + 1500;
+                    continue;
+                }
+            } else if (tms >= scan_step_end_ms) {
+                scan_step++;
+                scan_step_end_ms = 0;
+                continue;
+            }
+        }
+
+        if (!g_motion_enable && !g_target_track && !scan_active && !patrol_active && !g_patrol_enable && !track_lock) {
             if (pan_dir != 0) { ptz_stop(ptz_fd, 0); pan_dir = 0; }
             if (tilt_dir != 0) { ptz_stop(ptz_fd, 1); tilt_dir = 0; }
             if (auto_siren_active) {
@@ -1240,6 +1332,10 @@ static void* ivs_thread_fn(void*) {
             IMP_IVS_ReleaseResult(0, (void*)out);
 
             if (hits > 0) {
+                if (scan_active) {
+                    scan_active = false;
+                    track_lock = true;
+                }
                 if (g_motion_enable) {
                     if (now - last_motion_ts >= 2) motion_count++;
                     last_motion_ts = now;
@@ -1249,7 +1345,7 @@ static void* ivs_thread_fn(void*) {
                         auto_siren_active = true;
                     }
                 }
-                if (g_target_track) {
+                if (g_target_track || track_lock) {
                     if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
                     double avg_x = sum_x / hits;
                     double avg_y = sum_y / hits;
@@ -1287,6 +1383,25 @@ static void* ivs_thread_fn(void*) {
             }
             if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
             if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
+
+            if (!scan_active && (patrol_active || g_patrol_enable) && pan_dir == 0 && tilt_dir == 0 &&
+                (now - last_motion_ts) >= 4 && tms >= next_patrol_ms) {
+                if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
+                int pan_deg = 178;
+                if (g_mz_cnt == 1 && g_mz[0][0] <= 10 && g_mz[0][2] >= 90) {
+                    static const int sweep3[3] = { 90, 178, 265 };
+                    pan_deg = sweep3[patrol_idx % 3];
+                    patrol_idx = (patrol_idx + 1) % 3;
+                } else {
+                    int zi = patrol_idx % g_mz_cnt;
+                    int zcx = (g_mz[zi][0] + g_mz[zi][2]) / 2; // 0..100
+                    pan_deg = 60 + (zcx * 220) / 100;
+                    patrol_idx = (patrol_idx + 1) % g_mz_cnt;
+                }
+                ptz_abs_frac(ptz_fd, 0, pan_deg, 340, 320, 1);
+                ignore_until_ms = now_ms() + 350;
+                next_patrol_ms = now_ms() + 4500;
+            }
 
             int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
             if (!active && auto_siren_active) {
