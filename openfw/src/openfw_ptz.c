@@ -155,7 +155,7 @@ int main(int argc, char **argv) {
          *   Pan  (m=0): x_factory_angle=162 in 0..340 (ref=340, fwd=-1 -> 178 deg from endstop)
          *   Tilt (m=1): y_factory_angle=0   in -15..55 (ref=-15, fwd=1 -> 15 deg from endstop)
          */
-        static const int32_t factory_offset_deg[2] = { 178, 15 };
+        static const int32_t factory_offset_deg[2] = { 178, 35 };
         for (uint32_t m = 0; m < 2; ++m) {
             struct tmi_motor_cap cap;
             if (get_cap(fd, m, &cap) < 0) { perror("ioctl cap"); close(fd); return 1; }
