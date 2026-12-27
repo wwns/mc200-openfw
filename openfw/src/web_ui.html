@@ -1133,6 +1133,9 @@
           const x1 = Math.min(zx0, p.x), y1 = Math.min(zy0, p.y);
           const x2 = Math.max(x1 + 5, Math.min(100, Math.max(zx0, p.x)));
           const y2 = Math.max(y1 + 5, Math.min(100, Math.max(zy0, p.y)));
+          const zi = parseInt(activeZoneSel.value, 10) || 0;
+          zones[zi][4] = curPan;
+          zones[zi][5] = curTilt;
           document.getElementById('mz_x1').value = x1;
           document.getElementById('mz_y1').value = y1;
           document.getElementById('mz_x2').value = x2;
@@ -1232,6 +1235,12 @@
         fetch('/api/siren?on=' + (sirenOn ? 0 : 1)).then(r => r.json()).then(j => {
           sirenOn = !!j.siren;
           updateSirenBtn();
+          if (j.pan !== undefined && j.tilt !== undefined) {
+            curPan = j.pan;
+            curTilt = j.tilt;
+            ptzReadout.textContent = 'PAN ' + curPan + '° / TILT ' + curTilt + '°';
+            updateZoneBox(false);
+          }
           if (j.privacy !== undefined && !!j.privacy !== privacyOn) {
             privacyOn = !!j.privacy;
             updatePrivacyBtn();
@@ -1266,7 +1275,8 @@
       const showZoneChk = document.getElementById('show_zone');
       const zoneCntSel = document.getElementById('motion_zone_cnt');
       const activeZoneSel = document.getElementById('active_zone');
-      let zones = [[0, 0, 100, 100], [10, 10, 50, 50], [50, 50, 90, 90]];
+      let zones = [[0, 0, 100, 100, 178, 14], [10, 10, 50, 50, 178, 14], [50, 50, 90, 90, 178, 14]];
+      let curPan = 178, curTilt = 14;
       let activeTab = 'cam';
 
       function syncInputsFromZone() {
@@ -1277,27 +1287,38 @@
         document.getElementById('mz_y2').value = zones[zi][3];
       }
 
-      function updateZoneBox() {
+      function updateZoneBox(fromInput) {
         const zi = parseInt(activeZoneSel.value, 10) || 0;
-        const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_x1').value, 10) || 0));
-        const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_y1').value, 10) || 0));
-        const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById('mz_x2').value, 10) || 100));
-        const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById('mz_y2').value, 10) || 100));
-        zones[zi] = [x1, y1, x2, y2];
+        if (fromInput) {
+          const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_x1').value, 10) || 0));
+          const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_y1').value, 10) || 0));
+          const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById('mz_x2').value, 10) || 100));
+          const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById('mz_y2').value, 10) || 100));
+          zones[zi] = [x1, y1, x2, y2, curPan, curTilt];
+        }
         const cnt = Math.max(1, Math.min(3, parseInt(zoneCntSel.value, 10) || 1));
         for (let i = 0; i < 3; ++i) {
           const b = zoneBoxes[i];
-          b.style.left = zones[i][0] + '%';
-          b.style.top = zones[i][1] + '%';
-          b.style.width = (zones[i][2] - zones[i][0]) + '%';
-          b.style.height = (zones[i][3] - zones[i][1]) + '%';
+          const zp = (zones[i][4] !== undefined) ? zones[i][4] : curPan;
+          const zt = (zones[i][5] !== undefined) ? zones[i][5] : curTilt;
+          const sx = ((curPan - zp) / 74.0) * 100.0;
+          const sy = ((curTilt - zt) / 40.0) * 100.0;
+          const dx1 = zones[i][0] + sx, dy1 = zones[i][1] + sy;
+          const dx2 = zones[i][2] + sx, dy2 = zones[i][3] + sy;
+          const off = (dx2 <= 1 || dx1 >= 99 || dy2 <= 1 || dy1 >= 99);
+          const cx1 = Math.max(0, dx1), cy1 = Math.max(0, dy1);
+          const cx2 = Math.min(100, dx2), cy2 = Math.min(100, dy2);
+          b.style.left = cx1 + '%';
+          b.style.top = cy1 + '%';
+          b.style.width = Math.max(0, cx2 - cx1) + '%';
+          b.style.height = Math.max(0, cy2 - cy1) + '%';
           b.style.borderStyle = (i === zi) ? 'solid' : 'dashed';
-          b.hidden = !(activeTab === 'ivs' && showZoneChk.checked && i < cnt);
+          b.hidden = !(activeTab === 'ivs' && showZoneChk.checked && i < cnt && !off);
         }
       }
 
       ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2'].forEach(function (id) {
-        document.getElementById(id).addEventListener('input', updateZoneBox);
+        document.getElementById(id).addEventListener('input', function () { updateZoneBox(true); });
       });
       zoneCntSel.addEventListener('change', function () {
         const cnt = parseInt(zoneCntSel.value, 10) || 1;
@@ -1418,6 +1439,12 @@
           document.getElementById('ev-val').textContent = String(j.ev);
           sirenOn = !!j.siren;
           updateSirenBtn();
+          if (j.pan !== undefined && j.tilt !== undefined) {
+            curPan = j.pan;
+            curTilt = j.tilt;
+            ptzReadout.textContent = 'PAN ' + curPan + '° / TILT ' + curTilt + '°';
+            updateZoneBox(false);
+          }
           if (j.privacy !== undefined && !!j.privacy !== privacyOn) {
             privacyOn = !!j.privacy;
             updatePrivacyBtn();

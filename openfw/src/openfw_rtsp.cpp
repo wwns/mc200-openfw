@@ -77,7 +77,7 @@ static int g_target_track = 0;
 static int g_privacy_mode = 0;
 static int g_patrol_enable = 0;
 static int g_mz_cnt = 1;
-static int g_mz[3][4] = {{0,0,100,100},{10,10,50,50},{50,50,90,90}};
+static int g_mz[3][6] = {{0,0,100,100,178,14},{10,10,50,50,178,14},{50,50,90,90,178,14}};
 static int g_sd_rec_enable = 1;
 static int g_sd_seg_sec = 60;
 static int g_sd_keep_free_mb = 500;
@@ -122,20 +122,17 @@ static void load_config(const char* path) {
         else if (strcmp(k, "patrol_enable") == 0) g_patrol_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "motion_zone_cnt") == 0) g_mz_cnt = atoi(v);
         else if (strcmp(k, "motion_zone") == 0) {
-            int x1 = 0, y1 = 0, x2 = 100, y2 = 100;
-            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
-                g_mz[0][0] = x1; g_mz[0][1] = y1; g_mz[0][2] = x2; g_mz[0][3] = y2;
-            }
+            int x1 = 0, y1 = 0, x2 = 100, y2 = 100, zp = 178, zt = 14;
+            int n = sscanf(v, "%d,%d,%d,%d,%d,%d", &x1, &y1, &x2, &y2, &zp, &zt);
+            if (n >= 4) { g_mz[0][0]=x1; g_mz[0][1]=y1; g_mz[0][2]=x2; g_mz[0][3]=y2; g_mz[0][4]=zp; g_mz[0][5]=zt; }
         } else if (strcmp(k, "motion_zone2") == 0) {
-            int x1 = 10, y1 = 10, x2 = 50, y2 = 50;
-            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
-                g_mz[1][0] = x1; g_mz[1][1] = y1; g_mz[1][2] = x2; g_mz[1][3] = y2;
-            }
+            int x1 = 10, y1 = 10, x2 = 50, y2 = 50, zp = 178, zt = 14;
+            int n = sscanf(v, "%d,%d,%d,%d,%d,%d", &x1, &y1, &x2, &y2, &zp, &zt);
+            if (n >= 4) { g_mz[1][0]=x1; g_mz[1][1]=y1; g_mz[1][2]=x2; g_mz[1][3]=y2; g_mz[1][4]=zp; g_mz[1][5]=zt; }
         } else if (strcmp(k, "motion_zone3") == 0) {
-            int x1 = 50, y1 = 50, x2 = 90, y2 = 90;
-            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
-                g_mz[2][0] = x1; g_mz[2][1] = y1; g_mz[2][2] = x2; g_mz[2][3] = y2;
-            }
+            int x1 = 50, y1 = 50, x2 = 90, y2 = 90, zp = 178, zt = 14;
+            int n = sscanf(v, "%d,%d,%d,%d,%d,%d", &x1, &y1, &x2, &y2, &zp, &zt);
+            if (n >= 4) { g_mz[2][0]=x1; g_mz[2][1]=y1; g_mz[2][2]=x2; g_mz[2][3]=y2; g_mz[2][4]=zp; g_mz[2][5]=zt; }
         }
         else if (strcmp(k, "sd_rec_enable") == 0) g_sd_rec_enable = atoi(v);
         else if (strcmp(k, "sd_seg_sec") == 0) g_sd_seg_sec = atoi(v);
@@ -276,19 +273,27 @@ static_assert(sizeof(StockMoveParam) == 1112, "StockMoveParam must be 1112 bytes
 static double g_roi_cx[36];
 static double g_roi_cy[36];
 
-static void build_ivs_param(StockMoveParam* p) {
+static void build_ivs_param_at(StockMoveParam* p, int cur_pan, int cur_tilt) {
     memset(p, 0, sizeof(*p));
     p->skipFrameCnt = 1;
     p->frameInfo.width = 640;
     p->frameInfo.height = 360;
     int idx = 0;
     for (int z = 0; z < g_mz_cnt && z < 3; ++z) {
-        int x1 = (g_mz[z][0] * 640) / 100;
-        int y1 = (g_mz[z][1] * 360) / 100;
-        int x2 = (g_mz[z][2] * 640) / 100;
-        int y2 = (g_mz[z][3] * 360) / 100;
-        if (x2 - x1 < 64) x2 = (x1 + 64 <= 639) ? x1 + 64 : 639;
-        if (y2 - y1 < 48) y2 = (y1 + 48 <= 359) ? y1 + 48 : 359;
+        double sx = ((double)(cur_pan - g_mz[z][4]) / 74.0) * 100.0;
+        double sy = ((double)(cur_tilt - g_mz[z][5]) / 40.0) * 100.0;
+        int p1x = (int)(g_mz[z][0] + sx + 0.5);
+        int p1y = (int)(g_mz[z][1] + sy + 0.5);
+        int p2x = (int)(g_mz[z][2] + sx + 0.5);
+        int p2y = (int)(g_mz[z][3] + sy + 0.5);
+        if (p2x <= 2 || p1x >= 98 || p2y <= 2 || p1y >= 98) continue; // off-screen
+        if (p1x < 0) p1x = 0; if (p1y < 0) p1y = 0;
+        if (p2x > 100) p2x = 100; if (p2y > 100) p2y = 100;
+        int x1 = (p1x * 640) / 100;
+        int y1 = (p1y * 360) / 100;
+        int x2 = (p2x * 640) / 100;
+        int y2 = (p2y * 360) / 100;
+        if (x2 - x1 < 48 || y2 - y1 < 36) continue;
         if (x2 >= 640) x2 = 639;
         if (y2 >= 360) y2 = 359;
         int w = x2 - x1;
@@ -312,7 +317,19 @@ static void build_ivs_param(StockMoveParam* p) {
             }
         }
     }
-    p->roiRectCnt = idx;
+    if (idx == 0) {
+        // Keep 1 dummy off-trigger or minimal ROI so IMP_IVS stays valid
+        p->roiRectCnt = 1;
+        p->sense[0] = 0;
+        p->roiRect[0].p0.x = 0; p->roiRect[0].p0.y = 0;
+        p->roiRect[0].p1.x = 16; p->roiRect[0].p1.y = 16;
+    } else {
+        p->roiRectCnt = idx;
+    }
+}
+
+static void build_ivs_param(StockMoveParam* p) {
+    build_ivs_param_at(p, 178, 14);
 }
 
 static uint8_t linear2alaw(int16_t pcm_val) {
@@ -1231,6 +1248,28 @@ static void ptz_abs_frac(int ptz_fd, uint32_t motor_id, int num, int den, uint16
     ioctl(ptz_fd, 0x8018de03, &msg);
 }
 
+static void ptz_get_deg(int ptz_fd, int* pan_deg, int* tilt_deg) {
+    if (ptz_fd < 0) return;
+    for (uint32_t m = 0; m < 2; ++m) {
+        struct {
+            int16_t angle_range; uint16_t max_speed; int32_t total_steps;
+            int32_t phy_min; int32_t phy_max; int16_t end_angle;
+            int8_t fwd; uint8_t pad; uint32_t motor_id;
+        } cap;
+        struct {
+            int32_t cur_steps; uint16_t cur_speed; uint8_t is_moving; uint8_t is_cali;
+            int8_t dir; uint8_t pad[11]; uint32_t motor_id;
+        } st;
+        memset(&cap, 0, sizeof(cap)); cap.motor_id = m;
+        memset(&st, 0, sizeof(st)); st.motor_id = m;
+        if (ioctl(ptz_fd, 0x4018de00, &cap) == 0 && ioctl(ptz_fd, 0x4018de01, &st) == 0 && cap.total_steps > 0) {
+            int d = (int)((int64_t)st.cur_steps * cap.angle_range / cap.total_steps);
+            if (m == 0 && pan_deg) *pan_deg = d;
+            if (m == 1 && tilt_deg) *tilt_deg = d;
+        }
+    }
+}
+
 static void* ivs_thread_fn(void*) {
     unsigned int motion_count = 0;
     time_t last_motion_ts = 0;
@@ -1247,13 +1286,18 @@ static void* ivs_thread_fn(void*) {
     bool patrol_active = false;
     int patrol_idx = 0;
     int64_t next_patrol_ms = 0;
+    int last_ivs_pan = -999, last_ivs_tilt = -999;
     int ptz_fd = open("/dev/tmi8150b", O_RDWR);
 
     while (g_running && g_ivs_ok) {
-        if (g_ivs_reload) {
+        int cur_pan = 178, cur_tilt = 14;
+        ptz_get_deg(ptz_fd, &cur_pan, &cur_tilt);
+        if (g_ivs_reload || abs(cur_pan - last_ivs_pan) >= 2 || abs(cur_tilt - last_ivs_tilt) >= 2) {
             g_ivs_reload = false;
+            last_ivs_pan = cur_pan;
+            last_ivs_tilt = cur_tilt;
             StockMoveParam mparam;
-            build_ivs_param(&mparam);
+            build_ivs_param_at(&mparam, cur_pan, cur_tilt);
             IMP_IVS_SetParam(0, &mparam);
         }
 
@@ -1428,7 +1472,9 @@ static void* ivs_thread_fn(void*) {
                 } else {
                     int zi = patrol_idx % g_mz_cnt;
                     int zcx = (g_mz[zi][0] + g_mz[zi][2]) / 2; // 0..100
-                    pan_deg = 60 + (zcx * 220) / 100;
+                    pan_deg = g_mz[zi][4] + ((50 - zcx) * 74) / 100;
+                    if (pan_deg < 10) pan_deg = 10;
+                    if (pan_deg > 330) pan_deg = 330;
                     patrol_idx = (patrol_idx + 1) % g_mz_cnt;
                 }
                 ptz_abs_frac(ptz_fd, 0, pan_deg, 340, 320, 1);

@@ -3,8 +3,10 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <dirent.h>
 #include <pthread.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -486,6 +488,21 @@ static void handle_client(int cfd) {
         }
         int siren_on = (access("/tmp/openfw_siren_on", F_OK) == 0) ? 1 : 0;
         int privacy_on = (access("/tmp/openfw_privacy", F_OK) == 0) ? 1 : 0;
+        int cur_pan = 178, cur_tilt = 14;
+        int pfd = open("/dev/tmi8150b", O_RDONLY);
+        if (pfd >= 0) {
+            for (uint32_t m = 0; m < 2; ++m) {
+                struct { int16_t ar; uint16_t ms; int32_t ts; int32_t pmin; int32_t pmax; int16_t ea; int8_t fw; uint8_t pad; uint32_t mid; } cap;
+                struct { int32_t cs; uint16_t sp; uint8_t mv; uint8_t ca; int8_t dir; uint8_t pad[11]; uint32_t mid; } st;
+                memset(&cap, 0, sizeof(cap)); cap.mid = m;
+                memset(&st, 0, sizeof(st)); st.mid = m;
+                if (ioctl(pfd, 0x4018de00, &cap) == 0 && ioctl(pfd, 0x4018de01, &st) == 0 && cap.ts > 0) {
+                    int d = (int)((int64_t)st.cs * cap.ar / cap.ts);
+                    if (m == 0) cur_pan = d; else cur_tilt = d;
+                }
+            }
+            close(pfd);
+        }
         int motion_on = 0;
         unsigned int motion_cnt = 0;
         FILE *msf = fopen("/tmp/openfw_motion_state", "r");
@@ -502,10 +519,10 @@ static void handle_client(int cfd) {
             }
             fclose(r2f);
         }
-        char out[460];
+        char out[512];
         int ol = snprintf(out, sizeof(out),
-                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
-                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, motion_on, motion_cnt);
+                          "{\"uptime\":%ld,\"mem_total_kb\":%ld,\"mem_free_kb\":%ld,\"sd_free_mb\":%llu,\"night\":%d,\"ir_led\":%d,\"ev\":%u,\"siren\":%d,\"privacy\":%d,\"pan\":%d,\"tilt\":%d,\"motion\":%d,\"motion_count\":%u,\"r2_status\":\"",
+                          up, total, mfree, sd_mb, eff_night, eff_ir, ev_val, siren_on, privacy_on, cur_pan, cur_tilt, motion_on, motion_cnt);
         size_t pos = (size_t)ol;
         write_json_escaped(out, sizeof(out) - 4, &pos, r2_st);
         out[pos++] = '"';
