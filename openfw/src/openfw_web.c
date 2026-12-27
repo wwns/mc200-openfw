@@ -392,6 +392,13 @@ static void handle_set_config(int fd, const char *qs) {
     send_resp(fd, "200 OK", "application/json", "{\"ok\":true}", 11);
 }
 
+static const char *pick_bin(const char *name, char *buf, size_t sz) {
+    snprintf(buf, sz, "/openfw/%s", name);
+    if (access(buf, X_OK) == 0) return buf;
+    snprintf(buf, sz, "/tmp/sd/%s", name);
+    return buf;
+}
+
 static void handle_flash_mtd7(int cfd, const char *req, ssize_t req_len) {
     if (pthread_mutex_trylock(&g_flash_lock) != 0) {
         send_resp(cfd, "409 Conflict", "application/json", "{\"ok\":false,\"error\":\"flash_busy\"}", 33);
@@ -480,8 +487,8 @@ static void handle_flash_mtd7(int cfd, const char *req, ssize_t req_len) {
     }
 
     system("killall openfw_rtsp openfw_r2 2>/dev/null; sleep 1; killall -9 openfw_rtsp openfw_r2 2>/dev/null; umount /sp_rom 2>/dev/null");
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "/tmp/sd/openfw_flash /dev/mtd7 %s >/tmp/openfw_flash.log 2>&1", stage);
+    char bin[64], cmd[256];
+    snprintf(cmd, sizeof(cmd), "%s /dev/mtd7 %s >/tmp/openfw_flash.log 2>&1", pick_bin("openfw_flash", bin, sizeof(bin)), stage);
     int rc = system(cmd);
     unlink(stage);
     if (rc != 0) {
@@ -526,17 +533,18 @@ static void handle_client(int cfd) {
     } else if (strcmp(path, "/api/ptz") == 0) {
         int stop = get_param_int(qs, "stop", 0);
         int center = get_param_int(qs, "center", 0);
-        char cmd[128];
+        char bin[64], cmd[160];
+        pick_bin("openfw_ptz", bin, sizeof(bin));
         if (stop) {
-            snprintf(cmd, sizeof(cmd), "/tmp/sd/openfw_ptz estop >/dev/null 2>&1");
+            snprintf(cmd, sizeof(cmd), "%s estop >/dev/null 2>&1", bin);
         } else if (center) {
-            snprintf(cmd, sizeof(cmd), "/tmp/sd/openfw_ptz center >/dev/null 2>&1");
+            snprintf(cmd, sizeof(cmd), "%s center >/dev/null 2>&1", bin);
         } else {
             int m = get_param_int(qs, "motor", 0);
             int d = (get_param_int(qs, "dir", 1) >= 1) ? 1 : -1;
             if (m < 0 || m > 1) m = 0;
             int spd = 440;
-            snprintf(cmd, sizeof(cmd), "/tmp/sd/openfw_ptz step %d %d 400 %d >/dev/null 2>&1", m, d, spd);
+            snprintf(cmd, sizeof(cmd), "%s step %d %d 400 %d >/dev/null 2>&1", bin, m, d, spd);
         }
         send_resp(cfd, "200 OK", "application/json", "{\"ok\":true}", 11);
         close(cfd);
@@ -561,8 +569,8 @@ static void handle_client(int cfd) {
         FILE *nf = fopen("/tmp/openfw_night", "w");
         if (nf) { fprintf(nf, "%d\n", mode); fclose(nf); }
         signal_rtsp(SIGUSR2);
-        char cmd[96];
-        snprintf(cmd, sizeof(cmd), "/tmp/sd/openfw_ircut %d >/dev/null 2>&1", mode);
+        char bin[64], cmd[128];
+        snprintf(cmd, sizeof(cmd), "%s %d >/dev/null 2>&1", pick_bin("openfw_ircut", bin, sizeof(bin)), mode);
         system(cmd);
         char out[64];
         int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"mode\":%d}", mode);
