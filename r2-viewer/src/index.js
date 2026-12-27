@@ -66,6 +66,31 @@ function guessContentType(key) {
   return "application/octet-stream";
 }
 
+function parseRange(rangeHdr, size) {
+  if (!rangeHdr || !rangeHdr.startsWith("bytes=") || !Number.isFinite(size) || size <= 0) return null;
+  const spec = rangeHdr.slice(6).split(",")[0].trim();
+  const dash = spec.indexOf("-");
+  if (dash < 0) return null;
+  const sStr = spec.slice(0, dash).trim();
+  const eStr = spec.slice(dash + 1).trim();
+  let start = 0, end = size - 1;
+  if (sStr === "" && eStr !== "") {
+    const suffix = parseInt(eStr, 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    start = Math.max(0, size - suffix);
+  } else if (sStr !== "") {
+    start = parseInt(sStr, 10);
+    if (!Number.isFinite(start) || start < 0 || start >= size) return null;
+    if (eStr !== "") {
+      end = Math.min(size - 1, parseInt(eStr, 10));
+      if (!Number.isFinite(end) || end < start) return null;
+    }
+  } else {
+    return null;
+  }
+  return { offset: start, length: end - start + 1, end };
+}
+
 function matchType(key, type) {
   const base = key.split("/").pop() || "";
   if (type === "mot") return base.startsWith("MOT_");
@@ -130,31 +155,61 @@ export default {
         });
       }
 
-      if (path === "/api/file" && req.method === "GET") {
+      if (path === "/api/file" && (req.method === "GET" || req.method === "HEAD")) {
         const key = url.searchParams.get("key") || "";
         if (!isValidKey(key)) return jsonResp({ ok: false, error: "bad_key" }, 400);
-        const rangeHdr = req.headers.get("Range");
-        const obj = await env.BUCKET.get(key, rangeHdr ? { range: req.headers } : undefined);
-        if (!obj) return jsonResp({ ok: false, error: "not_found" }, 404);
 
+        if (req.method === "HEAD") {
+          const head = await env.BUCKET.head(key);
+          if (!head) return jsonResp({ ok: false, error: "not_found" }, 404);
+          return new Response(null, {
+            status: 200,
+            headers: {
+              "Content-Type": guessContentType(key),
+              "Accept-Ranges": "bytes",
+              "Content-Length": String(head.size),
+              "Cache-Control": "private, max-age=300",
+            },
+          });
+        }
+
+        const rangeHdr = req.headers.get("Range");
+        if (rangeHdr) {
+          const head = await env.BUCKET.head(key);
+          if (!head) return jsonResp({ ok: false, error: "not_found" }, 404);
+          const r = parseRange(rangeHdr, head.size);
+          if (!r) {
+            return new Response(null, {
+              status: 416,
+              headers: { "Content-Range": `bytes */${head.size}` },
+            });
+          }
+          const obj = await env.BUCKET.get(key, { range: { offset: r.offset, length: r.length } });
+          if (!obj) return jsonResp({ ok: false, error: "not_found" }, 404);
+          const headers = new Headers();
+          headers.set("Content-Type", guessContentType(key));
+          headers.set("Accept-Ranges", "bytes");
+          headers.set("Content-Range", `bytes ${r.offset}-${r.end}/${head.size}`);
+          headers.set("Content-Length", String(r.length));
+          headers.set("Cache-Control", "private, max-age=300");
+          if (url.searchParams.get("dl") === "1") {
+            const fname = key.split("/").pop() || "file";
+            headers.set("Content-Disposition", `attachment; filename="${fname.replace(/"/g, "")}"`);
+          }
+          return new Response(obj.body, { status: 206, headers });
+        }
+
+        const obj = await env.BUCKET.get(key);
+        if (!obj) return jsonResp({ ok: false, error: "not_found" }, 404);
         const headers = new Headers();
         headers.set("Content-Type", guessContentType(key));
         headers.set("Accept-Ranges", "bytes");
+        headers.set("Content-Length", String(obj.size));
         headers.set("Cache-Control", "private, max-age=300");
         if (url.searchParams.get("dl") === "1") {
           const fname = key.split("/").pop() || "file";
           headers.set("Content-Disposition", `attachment; filename="${fname.replace(/"/g, "")}"`);
         }
-
-        if (obj.range && rangeHdr) {
-          const off = obj.range.offset ?? 0;
-          const len = obj.range.length ?? (obj.size - off);
-          const end = off + len - 1;
-          headers.set("Content-Range", `bytes ${off}-${end}/${obj.size}`);
-          headers.set("Content-Length", String(len));
-          return new Response(obj.body, { status: 206, headers });
-        }
-        headers.set("Content-Length", String(obj.size));
         return new Response(obj.body, { status: 200, headers });
       }
 
@@ -301,6 +356,13 @@ const HTML_UI = `<!doctype html>
         vid.controls = true;
         vid.autoplay = true;
         vid.playsInline = true;
+        vid.onerror = () => {
+          const err = document.createElement('div');
+          err.className = 'muted';
+          err.style.color = 'var(--danger)';
+          err.textContent = 'Błąd odtwarzania wideo (kod ' + (vid.error ? vid.error.code : '?') + ') — użyj Pobierz.';
+          modalBody.appendChild(err);
+        };
         modalBody.appendChild(vid);
       }
       modal.classList.add('open');
