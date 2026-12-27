@@ -654,12 +654,34 @@
     }
 
     .panel-footer {
-      padding-top: 6px;
+      padding-top: 8px;
       border-top: 1px solid var(--border);
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
+    }
+    .panel-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+    .r2-status-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 6px 8px;
+      margin-top: 4px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
 
     .save-status {
@@ -1094,12 +1116,17 @@
               </div>
             </div>
 
+            <div class="r2-status-bar">
+              <span class="muted" id="r2-live-st">R2: --</span>
+              <span class="muted" id="r2-test-st" style="font-weight:600;display:none;"></span>
+            </div>
+
             <div class="panel-footer">
               <span class="save-status" id="status-r2">Zapisano i zastosowano</span>
-              <span class="muted" id="r2-live-st" style="font-size:11.5px;">R2: --</span>
-              <span class="muted" id="r2-test-st" style="font-size:11.5px;font-weight:600;"></span>
-              <button type="button" class="btn" id="btn-r2-test">Test R2</button>
-              <button type="button" class="btn btn-primary" data-save="status-r2">Zapisz i zastosuj</button>
+              <div class="panel-actions">
+                <button type="button" class="btn" id="btn-r2-test">Test R2</button>
+                <button type="button" class="btn btn-primary" data-save="status-r2">Zapisz i zastosuj</button>
+              </div>
             </div>
 
             <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
@@ -1500,19 +1527,20 @@
       if (btnR2Test) {
         btnR2Test.addEventListener('click', function () {
           const r2t = document.getElementById('r2-test-st');
-          if (r2t) { r2t.style.color = '#fbbf24'; r2t.textContent = 'Test: łączenie...'; }
+          if (r2t) { r2t.style.display = 'block'; r2t.style.color = '#fbbf24'; r2t.textContent = 'Test: łączenie...'; }
           btnR2Test.disabled = true;
           saveCfg('status-r2')
             .then(() => fetch('/api/r2_test'))
             .then(r => r.json())
             .then(j => {
               if (r2t) {
+                r2t.style.display = 'block';
                 r2t.style.color = j.ok ? '#34d399' : '#f87171';
                 r2t.textContent = j.ok ? ('Test OK (' + (j.key || 'ping.txt') + ')') : ('Test ERR: ' + (j.error || ('HTTP ' + j.http)));
               }
             })
             .catch(() => {
-              if (r2t) { r2t.style.color = '#f87171'; r2t.textContent = 'Test ERR: brak odpowiedzi'; }
+              if (r2t) { r2t.style.display = 'block'; r2t.style.color = '#f87171'; r2t.textContent = 'Test ERR: brak odpowiedzi'; }
             })
             .finally(() => { btnR2Test.disabled = false; });
         });
