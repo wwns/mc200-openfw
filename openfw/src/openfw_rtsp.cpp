@@ -1197,7 +1197,7 @@ static void* ivs_thread_fn(void*) {
             build_ivs_param(&mparam);
             IMP_IVS_SetParam(0, &mparam);
         }
-        if (!g_motion_enable) {
+        if (!g_motion_enable && !g_target_track) {
             if (auto_siren_active) {
                 unlink("/tmp/openfw_siren_on");
                 auto_siren_active = false;
@@ -1228,12 +1228,14 @@ static void* ivs_thread_fn(void*) {
             IMP_IVS_ReleaseResult(0, (void*)out);
 
             if (hits > 0) {
-                if (now - last_motion_ts >= 2) motion_count++;
-                last_motion_ts = now;
-                if (g_motion_siren && !auto_siren_active) {
-                    FILE* sf = fopen("/tmp/openfw_siren_on", "w");
-                    if (sf) { fprintf(sf, "1\n"); fclose(sf); }
-                    auto_siren_active = true;
+                if (g_motion_enable) {
+                    if (now - last_motion_ts >= 2) motion_count++;
+                    last_motion_ts = now;
+                    if (g_motion_siren && !auto_siren_active) {
+                        FILE* sf = fopen("/tmp/openfw_siren_on", "w");
+                        if (sf) { fprintf(sf, "1\n"); fclose(sf); }
+                        auto_siren_active = true;
+                    }
                 }
                 if (g_target_track) {
                     if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
@@ -1242,21 +1244,21 @@ static void* ivs_thread_fn(void*) {
                     double dx = 0.5 - avg_x; // +left, -right
                     double dy = 0.5 - avg_y; // +up, -down
                     int moved = 0;
-                    if (fabs(dx) > 0.11) {
-                        int deg_x = (int)(dx * 28.0);
+                    if (fabs(dx) > 0.10) {
+                        int deg_x = (int)(dx * 22.0);
                         if (deg_x > 0 && deg_x < 4) deg_x = 4;
                         if (deg_x < 0 && deg_x > -4) deg_x = -4;
-                        ptz_glide_rel(ptz_fd, 0, deg_x, 420);
+                        ptz_glide_rel(ptz_fd, 0, deg_x, 220);
                         moved = 1;
                     }
-                    if (fabs(dy) > 0.13) {
-                        int deg_y = (int)(dy * 16.0);
+                    if (fabs(dy) > 0.12) {
+                        int deg_y = (int)(dy * 12.0);
                         if (deg_y > 0 && deg_y < 3) deg_y = 3;
                         if (deg_y < 0 && deg_y > -3) deg_y = -3;
-                        ptz_glide_rel(ptz_fd, 1, deg_y, 380);
+                        ptz_glide_rel(ptz_fd, 1, deg_y, 180);
                         moved = 1;
                     }
-                    if (moved) cooldown_until_ms = now_ms() + 850;
+                    if (moved) cooldown_until_ms = now_ms() + 450;
                 }
             }
 
