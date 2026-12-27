@@ -274,7 +274,7 @@ static double g_roi_cy[36];
 
 static void build_ivs_param(StockMoveParam* p) {
     memset(p, 0, sizeof(*p));
-    p->skipFrameCnt = 4;
+    p->skipFrameCnt = 1;
     p->frameInfo.width = 640;
     p->frameInfo.height = 360;
     int idx = 0;
@@ -937,7 +937,7 @@ static int init_imp() {
     IMPFSChnAttr fs2;
     memset(&fs2, 0, sizeof(fs2));
     fs2.pixFmt = PIX_FMT_NV12;
-    fs2.outFrmRateNum = 10;
+    fs2.outFrmRateNum = 15;
     fs2.outFrmRateDen = 1;
     fs2.nrVBs = 1;
     fs2.type = FS_PHY_CHANNEL;
@@ -1244,21 +1244,23 @@ static void* ivs_thread_fn(void*) {
                     double dx = 0.5 - avg_x; // +left, -right
                     double dy = 0.5 - avg_y; // +up, -down
                     int moved = 0;
-                    if (fabs(dx) > 0.10) {
-                        int deg_x = (int)(dx * 22.0);
+                    if (fabs(dx) > 0.08) {
+                        int deg_x = (int)(dx * 38.0);
                         if (deg_x > 0 && deg_x < 4) deg_x = 4;
                         if (deg_x < 0 && deg_x > -4) deg_x = -4;
-                        ptz_glide_rel(ptz_fd, 0, deg_x, 220);
+                        uint16_t spd_x = (fabs(dx) > 0.22) ? 440 : 300;
+                        ptz_glide_rel(ptz_fd, 0, deg_x, spd_x);
                         moved = 1;
                     }
-                    if (fabs(dy) > 0.12) {
-                        int deg_y = (int)(dy * 12.0);
+                    if (fabs(dy) > 0.11) {
+                        int deg_y = (int)(dy * 20.0);
                         if (deg_y > 0 && deg_y < 3) deg_y = 3;
                         if (deg_y < 0 && deg_y > -3) deg_y = -3;
-                        ptz_glide_rel(ptz_fd, 1, deg_y, 180);
+                        uint16_t spd_y = (fabs(dy) > 0.25) ? 400 : 260;
+                        ptz_glide_rel(ptz_fd, 1, deg_y, spd_y);
                         moved = 1;
                     }
-                    if (moved) cooldown_until_ms = now_ms() + 450;
+                    if (moved) cooldown_until_ms = now_ms() + 260;
                 }
             }
 
