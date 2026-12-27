@@ -1284,6 +1284,17 @@ static void ptz_stop(int ptz_fd, uint32_t motor_id) {
     ioctl(ptz_fd, 0x8018de03, &msg);
 }
 
+static void ivs_flush_frames(int n) {
+    for (int i = 0; i < n; ++i) {
+        if (IMP_IVS_PollingResult(0, 200) == 0) {
+            IMP_IVS_MoveOutput* o = nullptr;
+            if (IMP_IVS_GetResult(0, (void**)&o) == 0 && o) {
+                IMP_IVS_ReleaseResult(0, (void*)o);
+            }
+        }
+    }
+}
+
 static void ptz_abs_frac(int ptz_fd, uint32_t motor_id, int num, int den, uint16_t speed, uint32_t wait) {
     if (ptz_fd < 0 || den <= 0) return;
     struct {
@@ -1380,10 +1391,12 @@ static void* ivs_thread_fn(void*) {
             } else {
                 unlink("/tmp/openfw_privacy");
                 ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
+                ivs_flush_frames(5);
                 scan_active = true;
                 scan_step = 0;
                 scan_hit_cnt = 0;
                 scan_step_end_ms = 0;
+                ignore_until_ms = now_ms() + 1000;
                 patrol_active = false;
                 track_lock = false;
             }
@@ -1400,17 +1413,21 @@ static void* ivs_thread_fn(void*) {
         if (scan_active) {
             int64_t tms = now_ms();
             if (scan_step_end_ms == 0) {
-                static const int scan_angles[6] = { 10, 75, 140, 205, 270, 330 };
+                static const int scan_angles[6] = { 30, 90, 150, 210, 270, 320 };
                 if (scan_step < 6) {
+                    ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
                     ptz_abs_frac(ptz_fd, 0, scan_angles[scan_step], 340, 440, 1);
+                    ivs_flush_frames(5);
                     scan_hit_cnt = 0;
-                    ignore_until_ms = now_ms() + 700;
-                    scan_step_end_ms = ignore_until_ms + 700;
+                    ignore_until_ms = now_ms() + 900;
+                    scan_step_end_ms = ignore_until_ms + 900;
                 } else {
                     scan_active = false;
+                    ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
                     ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
-                    ignore_until_ms = now_ms() + 600;
-                    patrol_active = true;
+                    ivs_flush_frames(5);
+                    ignore_until_ms = now_ms() + 800;
+                    patrol_active = (g_patrol_enable != 0);
                     patrol_idx = 0;
                     next_patrol_ms = now_ms() + 1500;
                     continue;
@@ -1459,18 +1476,20 @@ static void* ivs_thread_fn(void*) {
             }
             IMP_IVS_ReleaseResult(0, (void*)out);
 
-            if (hits > 0) {
-                if (scan_active) {
-                    scan_hit_cnt++;
-                    if (scan_hit_cnt < 2) {
-                        hits = 0; // require 2 consecutive still-frame hits before locking
-                    } else {
-                        scan_active = false;
-                        track_lock = true;
-                    }
+            if (hits >= 2 && scan_active) {
+                scan_hit_cnt++;
+                if (scan_hit_cnt < 3) {
+                    hits = 0; // require 3 consecutive multi-ROI still-frame hits before locking
+                } else {
+                    scan_active = false;
+                    track_lock = true;
                 }
             } else if (scan_active) {
                 scan_hit_cnt = 0;
+                hits = 0;
+            }
+            if (track_lock && (now - last_motion_ts) > 10) {
+                track_lock = false;
             }
             if (hits > 0) {
                 g_last_motion_ts = now;
