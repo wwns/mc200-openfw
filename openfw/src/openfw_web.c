@@ -11,6 +11,8 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
+#include <sys/types.h>
+#include <sys/sysmacros.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -805,6 +807,23 @@ static void handle_client(int cfd) {
     close(cfd);
 }
 
+static void* watchdog_thread(void *arg) {
+    (void)arg;
+    if (access("/dev/watchdog", F_OK) != 0) {
+        mknod("/dev/watchdog", S_IFCHR | 0600, makedev(10, 130));
+    }
+    int wfd = open("/dev/watchdog", O_WRONLY);
+    if (wfd < 0) return NULL;
+    fcntl(wfd, F_SETFD, FD_CLOEXEC);
+    while (g_running) {
+        if (write(wfd, "1", 1) < 0) {}
+        sleep(4);
+    }
+    if (write(wfd, "V", 1) < 0) {}
+    close(wfd);
+    return NULL;
+}
+
 static void* client_thread(void *arg) {
     int cfd = (int)(intptr_t)arg;
     struct timeval tv = {2, 0};
@@ -838,6 +857,18 @@ int main(int argc, char **argv) {
 
     printf("[openfw_web] Listening on http://0.0.0.0:%d/\n", g_port);
     fflush(stdout);
+
+    {
+        pthread_t wtid;
+        pthread_attr_t wattr;
+        pthread_attr_init(&wattr);
+        pthread_attr_setstacksize(&wattr, 64 * 1024);
+        pthread_attr_setdetachstate(&wattr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&wtid, &wattr, watchdog_thread, NULL) != 0) {
+            perror("watchdog_thread");
+        }
+        pthread_attr_destroy(&wattr);
+    }
 
     while (g_running) {
         int cfd = accept(sfd, NULL, NULL);
