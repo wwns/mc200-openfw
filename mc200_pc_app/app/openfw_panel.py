@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -500,9 +501,13 @@ class OpenFWPanel(QWidget):
         btn_r2_test = QPushButton("Test R2")
         btn_r2_test.setProperty("secondary", True)
         btn_r2_test.clicked.connect(self._test_r2_conn)
+        btn_net_wiz = QPushButton("Kreator Wi-Fi / Sieć")
+        btn_net_wiz.setProperty("secondary", True)
+        btn_net_wiz.clicked.connect(self._open_net_wizard)
         top2.addWidget(btn_flash_spi)
         top2.addWidget(btn_sync_time)
         top2.addWidget(btn_r2_test)
+        top2.addWidget(btn_net_wiz)
         lay.addLayout(top2)
 
         self.tbl_recs = QTableWidget(0, 2)
@@ -973,6 +978,146 @@ class OpenFWPanel(QWidget):
             self._sig_msg.emit(f"{label}: {'OK' if res.get('ok') else res}")
         except Exception as exc:
             self._sig_msg.emit(f"{label} błąd: {exc}")
+
+    def _open_net_wizard(self) -> None:
+        if not self._sync_host():
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Kreator nowej sieci Wi-Fi i IP")
+        dlg.resize(440, 480)
+        lay = QVBoxLayout(dlg)
+
+        lbl_cur = QLabel("Pobieranie aktualnej konfiguracji...")
+        lbl_cur.setWordWrap(True)
+        lay.addWidget(lbl_cur)
+
+        scan_row = QHBoxLayout()
+        btn_scan = QPushButton("Skanuj sieci Wi-Fi")
+        lbl_scan = QLabel("")
+        scan_row.addWidget(btn_scan)
+        scan_row.addWidget(lbl_scan, 1)
+        lay.addLayout(scan_row)
+
+        tbl_wifi = QTableWidget(0, 3)
+        tbl_wifi.setHorizontalHeaderLabels(["SSID", "Sygnał (dBm)", "Zabezp."])
+        tbl_wifi.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        tbl_wifi.setSelectionBehavior(QTableWidget.SelectRows)
+        tbl_wifi.setSelectionMode(QTableWidget.SingleSelection)
+        tbl_wifi.setMaximumHeight(150)
+        lay.addWidget(tbl_wifi)
+
+        form = QFormLayout()
+        ed_ssid = QLineEdit()
+        ed_psk = QLineEdit()
+        ed_psk.setEchoMode(QLineEdit.Password)
+        ed_psk.setPlaceholderText("(puste = bez zmian / sieć otwarta)")
+        cmb_mode = QComboBox()
+        cmb_mode.addItems(["Automatyczne IP (DHCP — zalecane)", "Statyczne IP"])
+        ed_ip = QLineEdit()
+        ed_mask = QLineEdit("255.255.255.0")
+        ed_gw = QLineEdit()
+
+        form.addRow("Nazwa sieci (SSID):", ed_ssid)
+        form.addRow("Hasło Wi-Fi:", ed_psk)
+        form.addRow("Tryb IP:", cmb_mode)
+        form.addRow("IP kamery:", ed_ip)
+        form.addRow("Maska:", ed_mask)
+        form.addRow("Brama (router):", ed_gw)
+        lay.addLayout(form)
+
+        def _toggle_static() -> None:
+            is_st = cmb_mode.currentIndex() == 1
+            for w in (ed_ip, ed_mask, ed_gw):
+                w.setEnabled(is_st)
+
+        cmb_mode.currentIndexChanged.connect(_toggle_static)
+        _toggle_static()
+
+        def _on_row_clicked(row: int, _col: int) -> None:
+            it = tbl_wifi.item(row, 0)
+            if it:
+                ed_ssid.setText(it.text())
+
+        tbl_wifi.cellClicked.connect(_on_row_clicked)
+
+        try:
+            cur = self.client.get_net_config()
+            lbl_cur.setText(
+                f"Aktualne IP: {cur.get('live_ip', '-')} | SSID: {cur.get('ssid', '-')} | "
+                f"Tryb: {'Statyczne' if cur.get('mode') == 'static' else 'DHCP'}"
+            )
+            ed_ssid.setText(str(cur.get("ssid", "")))
+            cmb_mode.setCurrentIndex(1 if cur.get("mode") == "static" else 0)
+            ed_ip.setText(str(cur.get("cam_ip") or cur.get("live_ip") or ""))
+            ed_mask.setText(str(cur.get("netmask") or "255.255.255.0"))
+            ed_gw.setText(str(cur.get("gw_ip") or ""))
+            _toggle_static()
+        except Exception as exc:
+            lbl_cur.setText(f"Błąd odczytu konfiguracji: {exc}")
+
+        def _do_scan() -> None:
+            lbl_scan.setText("Skanowanie...")
+            QApplication.processEvents()
+            try:
+                nets = sorted(self.client.scan_wifi(), key=lambda x: int(x.get("rssi", -99)), reverse=True)
+                tbl_wifi.setRowCount(len(nets))
+                for r, n in enumerate(nets):
+                    tbl_wifi.setItem(r, 0, QTableWidgetItem(str(n.get("ssid", ""))))
+                    tbl_wifi.setItem(r, 1, QTableWidgetItem(str(n.get("rssi", ""))))
+                    tbl_wifi.setItem(r, 2, QTableWidgetItem("WPA" if n.get("enc") else "OPEN"))
+                lbl_scan.setText(f"Znaleziono: {len(nets)}")
+            except Exception as exc:
+                lbl_scan.setText(f"Błąd: {exc}")
+
+        btn_scan.clicked.connect(_do_scan)
+
+        btns = QHBoxLayout()
+        btn_cancel = QPushButton("Anuluj")
+        btn_cancel.setProperty("secondary", True)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_apply = QPushButton("Zapisz i połącz (Restart)")
+        btn_apply.setProperty("danger", True)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_apply)
+        lay.addLayout(btns)
+
+        def _do_save() -> None:
+            ssid = ed_ssid.text().strip()
+            if not ssid:
+                QMessageBox.warning(dlg, "Kreator Wi-Fi", "Podaj nazwę sieci (SSID).")
+                return
+            is_st = cmb_mode.currentIndex() == 1
+            mode_str = "static" if is_st else "dhcp"
+            ans = QMessageBox.warning(
+                dlg,
+                "Zapis i restart kamery",
+                f"Zapisać nową sieć \"{ssid}\" ({ed_ip.text().strip() if is_st else 'DHCP'}) "
+                "i zrestartować kamerę?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if ans != QMessageBox.Yes:
+                return
+            try:
+                res = self.client.save_net_setup({
+                    "ssid": ssid,
+                    "psk": ed_psk.text(),
+                    "mode": mode_str,
+                    "cam_ip": ed_ip.text().strip(),
+                    "netmask": ed_mask.text().strip() or "255.255.255.0",
+                    "gw_ip": ed_gw.text().strip(),
+                    "reboot": "1",
+                })
+                if res.get("ok"):
+                    QMessageBox.information(dlg, "Kreator Wi-Fi", f"Zapisano! Kamera restartuje się i połączy z \"{ssid}\".")
+                    dlg.accept()
+                else:
+                    QMessageBox.critical(dlg, "Błąd", f"Błąd zapisu: {res.get('error', res)}")
+            except Exception as exc:
+                QMessageBox.critical(dlg, "Błąd", f"Błąd połączenia: {exc}")
+
+        btn_apply.clicked.connect(_do_save)
+        dlg.exec()
 
     def _flash_mtd7_wifi(self) -> None:
         if not self._sync_host():

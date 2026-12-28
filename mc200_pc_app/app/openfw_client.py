@@ -150,6 +150,24 @@ class OpenFWClient:
     def test_r2(self) -> Dict[str, Any]:
         return self._get_json("/api/r2_test")
 
+    def get_net_config(self) -> Dict[str, Any]:
+        return self._get_json("/api/net_config")
+
+    def scan_wifi(self) -> List[Dict[str, Any]]:
+        data = self._get_json("/api/wifi_scan")
+        return data if isinstance(data, list) else []
+
+    def save_net_setup(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            self.base_url() + "/api/net_setup",
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/json", "Cache-Control": "no-store"},
+        )
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
     def format_sd_card(self) -> Dict[str, Any]:
         req = urllib.request.Request(
             self.base_url() + "/api/sd_format",

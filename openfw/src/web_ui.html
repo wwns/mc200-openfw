@@ -794,6 +794,7 @@
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           <span id="rtsp-label">rtsp://camera/ch0</span>
         </button>
+        <button class="btn" type="button" id="btn-net-wizard" style="padding:4px 10px;font-size:12px;">Wi-Fi / Sieć</button>
       </div>
     </header>
 
@@ -1158,6 +1159,46 @@
         </section>
       </aside>
     </main>
+  </div>
+
+  <div id="net-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.78);z-index:60;display:flex;align-items:center;justify-content:center;padding:14px;">
+    <div class="card" style="width:100%;max-width:460px;max-height:90vh;overflow-y:auto;padding:16px;display:grid;gap:12px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-lg);">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:14px;">Kreator nowej sieci Wi-Fi i IP</strong>
+        <button type="button" class="btn" id="btn-net-close" style="padding:3px 9px;font-size:12px;">Zamknij</button>
+      </div>
+      <div class="muted" id="net-cur-info" style="font-size:12px;">Ładowanie aktualnych ustawień...</div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="btn" id="btn-wifi-scan" style="font-size:12px;">Skanuj sieci Wi-Fi</button>
+        <span class="muted" id="wifi-scan-st" style="font-size:11.5px;"></span>
+      </div>
+      <div id="wifi-scan-list" style="max-height:140px;overflow-y:auto;display:grid;gap:4px;"></div>
+      <div style="display:grid;gap:8px;">
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Nazwa sieci (SSID):</span>
+          <input type="text" id="wiz-ssid" maxlength="32" placeholder="np. MojeWiFi">
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Hasło Wi-Fi:</span>
+          <input type="password" id="wiz-psk" maxlength="63" placeholder="pozostaw puste, jeśli sieć ta sama lub otwarta">
+        </label>
+        <label style="display:grid;gap:4px;font-size:12px;">
+          <span>Tryb adresacji IP:</span>
+          <select id="wiz-ip-mode">
+            <option value="dhcp">Automatyczne IP (DHCP — zalecane przy zmianie sieci)</option>
+            <option value="static">Statyczne IP</option>
+          </select>
+        </label>
+        <div id="wiz-static-box" hidden style="display:grid;gap:6px;padding:8px;border:1px solid var(--border);border-radius:var(--radius-sm);">
+          <label style="display:grid;gap:3px;font-size:12px;"><span>IP kamery:</span><input type="text" id="wiz-cam-ip" placeholder="192.168.1.100"></label>
+          <label style="display:grid;gap:3px;font-size:12px;"><span>Maska podsieci:</span><input type="text" id="wiz-mask" value="255.255.255.0"></label>
+          <label style="display:grid;gap:3px;font-size:12px;"><span>Brama (router):</span><input type="text" id="wiz-gw" placeholder="192.168.1.1"></label>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn btn-primary" id="btn-net-save">Zapisz i połącz (Restart)</button>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -1673,6 +1714,96 @@
       loadSt();
       loadCfg();
       setInterval(loadSt, 1000);
+
+      // Kreator Wi-Fi / Sieć
+      const netModal = document.getElementById('net-modal');
+      const wizMode = document.getElementById('wiz-ip-mode');
+      const wizStaticBox = document.getElementById('wiz-static-box');
+      function syncWizMode() {
+        wizStaticBox.hidden = (wizMode.value !== 'static');
+      }
+      wizMode.addEventListener('change', syncWizMode);
+      document.getElementById('btn-net-close').addEventListener('click', function () {
+        netModal.hidden = true;
+      });
+      document.getElementById('btn-net-wizard').addEventListener('click', function () {
+        netModal.hidden = false;
+        document.getElementById('net-cur-info').textContent = 'Pobieranie konfiguracji...';
+        fetch('/api/net_config')
+          .then(r => r.json())
+          .then(j => {
+            document.getElementById('net-cur-info').textContent =
+              'Aktualne IP: ' + (j.live_ip || '-') + ' • SSID: ' + (j.ssid || '-') + ' • Tryb: ' + (j.mode === 'static' ? 'Statyczne' : 'DHCP');
+            document.getElementById('wiz-ssid').value = j.ssid || '';
+            document.getElementById('wiz-psk').value = '';
+            wizMode.value = (j.mode === 'static') ? 'static' : 'dhcp';
+            document.getElementById('wiz-cam-ip').value = j.cam_ip || j.live_ip || '';
+            document.getElementById('wiz-mask').value = j.netmask || '255.255.255.0';
+            document.getElementById('wiz-gw').value = j.gw_ip || '';
+            syncWizMode();
+          })
+          .catch(() => {
+            document.getElementById('net-cur-info').textContent = 'Błąd odczytu /api/net_config';
+          });
+      });
+      document.getElementById('btn-wifi-scan').addEventListener('click', function () {
+        const st = document.getElementById('wifi-scan-st');
+        const box = document.getElementById('wifi-scan-list');
+        st.textContent = 'Skanowanie...';
+        box.innerHTML = '';
+        fetch('/api/wifi_scan')
+          .then(r => r.json())
+          .then(arr => {
+            st.textContent = 'Znaleziono: ' + (arr ? arr.length : 0);
+            (arr || []).sort((a, b) => (b.rssi || -99) - (a.rssi || -99)).forEach(n => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'btn';
+              b.style.cssText = 'justify-content:space-between;font-size:12px;padding:5px 8px;';
+              const s1 = document.createElement('span');
+              s1.textContent = n.ssid;
+              const s2 = document.createElement('span');
+              s2.className = 'muted';
+              s2.textContent = n.rssi + ' dBm • ' + (n.enc ? 'WPA' : 'OPEN');
+              b.appendChild(s1);
+              b.appendChild(s2);
+              b.addEventListener('click', function () {
+                document.getElementById('wiz-ssid').value = n.ssid;
+              });
+              box.appendChild(b);
+            });
+          })
+          .catch(() => { st.textContent = 'Błąd skanowania'; });
+      });
+      document.getElementById('btn-net-save').addEventListener('click', function () {
+        const ssid = document.getElementById('wiz-ssid').value.trim();
+        const psk = document.getElementById('wiz-psk').value;
+        const mode = wizMode.value;
+        const cam_ip = document.getElementById('wiz-cam-ip').value.trim();
+        const netmask = document.getElementById('wiz-mask').value.trim();
+        const gw_ip = document.getElementById('wiz-gw').value.trim();
+        if (!ssid) { alert('Podaj nazwę sieci (SSID).'); return; }
+        if (!confirm('Zapisać nową sieć "' + ssid + '" (' + (mode === 'dhcp' ? 'DHCP' : cam_ip) + ') i zrestartować kamerę?')) return;
+        const btn = this;
+        btn.disabled = true;
+        btn.textContent = 'Zapisywanie...';
+        fetch('/api/net_setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ssid, psk, mode, cam_ip, netmask, gw_ip, reboot: '1' })
+        })
+          .then(r => r.json())
+          .then(j => {
+            if (j && j.ok) {
+              alert('Zapisano! Kamera uruchamia się ponownie i połączy z "' + ssid + '".');
+              netModal.hidden = true;
+            } else {
+              alert('Błąd zapisu: ' + (j && j.error ? j.error : 'nieznany'));
+            }
+          })
+          .catch(() => alert('Błąd połączenia przy zapisie.'))
+          .finally(() => { btn.disabled = false; btn.textContent = 'Zapisz i połącz (Restart)'; });
+      });
     })();
   </script>
 </body>
