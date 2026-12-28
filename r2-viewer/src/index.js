@@ -920,8 +920,8 @@ const HTML_UI = `<!doctype html>
       connectLiveWs();
     };
 
-    document.getElementById('ptz-left').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 0, dir: -1 });
-    document.getElementById('ptz-right').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 0, dir: 1 });
+    document.getElementById('ptz-left').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 0, dir: 1 });
+    document.getElementById('ptz-right').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 0, dir: -1 });
     document.getElementById('ptz-up').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 1, dir: 1 });
     document.getElementById('ptz-down').onclick = () => sendCamCmd({ cmd: 'ptz', motor: 1, dir: -1 });
     document.getElementById('ptz-center').onclick = () => sendCamCmd({ cmd: 'center' });
