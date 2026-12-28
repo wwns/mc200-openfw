@@ -296,6 +296,7 @@ static void handle_get_config(int fd) {
     pos += (size_t)snprintf(out + pos, sizeof(out) - pos, "{");
     pthread_mutex_lock(&g_cfg_lock);
     FILE *f = fopen("/tmp/sd/openfw.conf", "r");
+    if (!f) f = fopen("/tmp/usr_def_audio/openfw.conf", "r");
     if (f) {
         char line[256];
         int first = 1;
@@ -334,6 +335,7 @@ static void handle_set_config(int fd, const char *qs) {
 
     pthread_mutex_lock(&g_cfg_lock);
     FILE *f = fopen("/tmp/sd/openfw.conf", "r");
+    if (!f) f = fopen("/tmp/usr_def_audio/openfw.conf", "r");
     if (f) {
         char line[256];
         while (fgets(line, sizeof(line), f) && count < 96) {
@@ -383,11 +385,15 @@ static void handle_set_config(int fd, const char *qs) {
         }
     }
 
-    f = fopen("/tmp/sd/openfw.conf", "w");
-    if (f) {
-        fprintf(f, "# OpenFW MC200 Configuration\n");
-        for (int i = 0; i < count; ++i) fprintf(f, "%s=%s\n", keys[i], vals[i]);
-        fclose(f);
+    static const char *cfg_paths[2] = { "/tmp/sd/openfw.conf", "/tmp/usr_def_audio/openfw.conf" };
+    for (int pi = 0; pi < 2; ++pi) {
+        if (pi == 1 && access("/tmp/usr_def_audio", W_OK) != 0) continue;
+        f = fopen(cfg_paths[pi], "w");
+        if (f) {
+            fprintf(f, "# OpenFW MC200 Configuration\n");
+            for (int i = 0; i < count; ++i) fprintf(f, "%s=%s\n", keys[i], vals[i]);
+            fclose(f);
+        }
     }
     pthread_mutex_unlock(&g_cfg_lock);
     signal_rtsp(SIGUSR2);
