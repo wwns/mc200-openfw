@@ -26,3 +26,5 @@ Zewnętrzna przeglądarka nagrań MP4/snapshotów z bucketa **Cloudflare R2** or
    - **Tunnel URL:** `wss://mc200-r2-viewer.<twoja-subdomena>.workers.dev/ws/cam`
    - **Tunnel Token:** taki sam jak ustawiony w `CAM_TOKEN`
    - Kliknij **Zapisz i zastosuj**.
+
+*(Uwaga przy wdrożeniu z GitHuba w panelu Cloudflare: ustaw **Root directory** na `/r2-viewer`, aby Cloudflare wczytało `wrangler.toml` i utworzyło Durable Object `CamBridge`.)*
