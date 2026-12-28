@@ -1355,8 +1355,8 @@
           if (dir === 'Center') pReq = fetch('/api/ptz?center=1');
           else if (dir === 'Góra') pReq = fetch('/api/ptz?motor=1&dir=1');
           else if (dir === 'Dół') pReq = fetch('/api/ptz?motor=1&dir=-1');
-          else if (dir === 'Lewo') pReq = fetch('/api/ptz?motor=0&dir=1');
-          else if (dir === 'Prawo') pReq = fetch('/api/ptz?motor=0&dir=-1');
+          else if (dir === 'Lewo') pReq = fetch('/api/ptz?motor=0&dir=-1');
+          else if (dir === 'Prawo') pReq = fetch('/api/ptz?motor=0&dir=1');
           if (pReq) pReq.then(() => { [180, 380, 600, 850, 1150, 1500].forEach(t => setTimeout(loadSt, t)); });
         });
       });
