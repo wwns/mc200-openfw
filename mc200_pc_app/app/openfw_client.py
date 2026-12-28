@@ -147,6 +147,9 @@ class OpenFWClient:
     def delete_recording(self, name: str) -> Dict[str, Any]:
         return self._get_json("/api/rec_del", {"name": name})
 
+    def test_r2(self) -> Dict[str, Any]:
+        return self._get_json("/api/r2_test")
+
     def format_sd_card(self) -> Dict[str, Any]:
         req = urllib.request.Request(
             self.base_url() + "/api/sd_format",

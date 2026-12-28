@@ -413,6 +413,9 @@ class OpenFWPanel(QWidget):
         return scroll
 
     def _build_ivs_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
         form = QFormLayout()
@@ -458,9 +461,13 @@ class OpenFWPanel(QWidget):
         row_btns.addWidget(btn_save_ivs)
         lay.addLayout(row_btns)
         lay.addStretch()
-        return w
+        scroll.setWidget(w)
+        return scroll
 
     def _build_sd_r2_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         w = QWidget()
         lay = QVBoxLayout(w)
 
@@ -482,18 +489,38 @@ class OpenFWPanel(QWidget):
         top.addWidget(btn_fmt)
         lay.addLayout(top)
 
+        top2 = QHBoxLayout()
+        btn_flash_spi = QPushButton("Wgraj OpenFW (mtd7) do SPI przez Wi-Fi")
+        btn_flash_spi.setProperty("danger", True)
+        btn_flash_spi.clicked.connect(self._flash_mtd7_wifi)
+        btn_sync_time = QPushButton("Synchronizuj czas")
+        btn_sync_time.setProperty("secondary", True)
+        btn_sync_time.clicked.connect(self._sync_camera_time)
+        btn_r2_test = QPushButton("Test R2")
+        btn_r2_test.setProperty("secondary", True)
+        btn_r2_test.clicked.connect(self._test_r2_conn)
+        top2.addWidget(btn_flash_spi)
+        top2.addWidget(btn_sync_time)
+        top2.addWidget(btn_r2_test)
+        lay.addLayout(top2)
+
         self.tbl_recs = QTableWidget(0, 2)
         self.tbl_recs.setHorizontalHeaderLabels(["Plik", "Rozmiar (KB)"])
         self.tbl_recs.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tbl_recs.setSelectionBehavior(QTableWidget.SelectRows)
         self.tbl_recs.setSelectionMode(QTableWidget.SingleSelection)
-        lay.addWidget(self.tbl_recs, 1)
+        self.tbl_recs.setMinimumHeight(140)
+        self.tbl_recs.setMaximumHeight(220)
+        lay.addWidget(self.tbl_recs)
 
-        grp_r2 = QGroupBox("Harmonogram nagrywania SD i Cloudflare R2")
+        grp_r2 = QGroupBox("Harmonogram nagrywania SD, Cloudflare R2 i Tunel WSS")
         rf = QFormLayout(grp_r2)
         self.cmb_sd_mode = QComboBox()
         self.cmb_sd_mode.addItems(["0: Wyłączony", "1: Ciągły", "2: Tylko przy ruchu"])
         self.cmb_sd_mode.setCurrentIndex(1)
+        self.spn_sd_seg = QSpinBox()
+        self.spn_sd_seg.setRange(10, 600)
+        self.spn_sd_seg.setValue(60)
         self.spn_sd_post = QSpinBox()
         self.spn_sd_post.setRange(5, 300)
         self.spn_sd_post.setValue(20)
@@ -503,7 +530,15 @@ class OpenFWPanel(QWidget):
         self.ed_sd_days = QLineEdit("1111111")
 
         self.cmb_r2_mode = QComboBox()
-        self.cmb_r2_mode.addItems(["0: Wyłączony", "1: Wszystko (nagrania + snap)", "2: Tylko zdarzenia ruchu"])
+        self.cmb_r2_mode.addItems([
+            "0: Wyłączony",
+            "1: Wszystko (nagrania + snap)",
+            "2: Tylko zdarzenia ruchu",
+            "3: Tylko Snapshoty (co X s)",
+        ])
+        self.spn_r2_snap = QSpinBox()
+        self.spn_r2_snap.setRange(10, 3600)
+        self.spn_r2_snap.setValue(60)
         self.chk_r2_sched = QCheckBox("Harmonogram R2")
         self.ed_r2_start = QLineEdit("00:00")
         self.ed_r2_end = QLineEdit("23:59")
@@ -516,19 +551,26 @@ class OpenFWPanel(QWidget):
         self.ed_r2_ak = QLineEdit()
         self.ed_r2_sk = QLineEdit()
         self.ed_r2_sk.setEchoMode(QLineEdit.Password)
-        btn_save_r2 = QPushButton("Zapisz harmonogram SD i R2")
+
+        self.chk_tunnel = QCheckBox("Zdalny podgląd na żywo (Tunel WSS → Worker)")
+        self.ed_tunnel_url = QLineEdit()
+        self.ed_tunnel_url.setPlaceholderText("wss://mc200-r2-viewer.xxx.workers.dev/ws/cam")
+        self.ed_tunnel_token = QLineEdit()
+        self.ed_tunnel_token.setEchoMode(QLineEdit.Password)
+        self.ed_tunnel_token.setPlaceholderText("(pozostaw puste, aby nie zmieniać)")
+
+        btn_save_r2 = QPushButton("Zapisz ustawienia SD, R2 i Tunelu")
         btn_save_r2.clicked.connect(self._save_sd_r2_cfg)
-        btn_flash_spi = QPushButton("Wgraj OpenFW (mtd7) do SPI przez Wi-Fi")
-        btn_flash_spi.setProperty("danger", True)
-        btn_flash_spi.clicked.connect(self._flash_mtd7_wifi)
 
         rf.addRow("Tryb zapisu SD:", self.cmb_sd_mode)
+        rf.addRow("Długość segmentu SD (s):", self.spn_sd_seg)
         rf.addRow("Dogrywanie po ruchu (s):", self.spn_sd_post)
         rf.addRow("", self.chk_sd_sched)
         rf.addRow("SD Od (HH:MM):", self.ed_sd_start)
         rf.addRow("SD Do (HH:MM):", self.ed_sd_end)
         rf.addRow("Dni SD (Pn-Nd 1/0):", self.ed_sd_days)
         rf.addRow("Tryb Cloudflare R2:", self.cmb_r2_mode)
+        rf.addRow("Interwał snapshotów R2 (s):", self.spn_r2_snap)
         rf.addRow("", self.chk_r2_sched)
         rf.addRow("R2 Od (HH:MM):", self.ed_r2_start)
         rf.addRow("R2 Do (HH:MM):", self.ed_r2_end)
@@ -539,10 +581,14 @@ class OpenFWPanel(QWidget):
         rf.addRow("R2 Prefix:", self.ed_r2_prefix)
         rf.addRow("Access Key:", self.ed_r2_ak)
         rf.addRow("Secret Key:", self.ed_r2_sk)
+        rf.addRow("", self.chk_tunnel)
+        rf.addRow("Tunnel URL:", self.ed_tunnel_url)
+        rf.addRow("Tunnel Token:", self.ed_tunnel_token)
         rf.addRow(btn_save_r2)
-        rf.addRow(btn_flash_spi)
         lay.addWidget(grp_r2)
-        return w
+        lay.addStretch()
+        scroll.setWidget(w)
+        return scroll
 
     def connect_openfw(self) -> None:
         if not self._sync_host():
@@ -668,7 +714,8 @@ class OpenFWPanel(QWidget):
         mot = "RUCH!" if cur_mot else f"OK ({st.get('motion_count', 0)})"
         self.video_pane.lbl_telem.setText(
             f"PAN {round(pan)}° / TILT {round(tilt)}° | RAM {st.get('mem_free_kb', '-')} KB | "
-            f"SD {st.get('sd_free_mb', '-')} MB | IVS {mot} | R2 {st.get('r2_status', 'OFF')}"
+            f"SD {st.get('sd_free_mb', '-')} MB | IVS {mot} | R2 {st.get('r2_status', 'OFF')} | "
+            f"Tunel {st.get('tunnel_status', 'OFF')}"
         )
 
     def _on_config(self, cfg: Dict[str, Any]) -> None:
@@ -697,6 +744,7 @@ class OpenFWPanel(QWidget):
 
         sd_m = int(cfg.get("sd_rec_mode", 1 if str(cfg.get("sd_rec_enable", "1")) == "1" else 0))
         self.cmb_sd_mode.setCurrentIndex(max(0, min(2, sd_m)))
+        self.spn_sd_seg.setValue(max(10, min(600, int(cfg.get("sd_seg_sec", 60)))))
         self.spn_sd_post.setValue(max(5, min(300, int(cfg.get("sd_post_motion_sec", 20)))))
         self.chk_sd_sched.setChecked(str(cfg.get("sd_sched_enable", "0")) == "1")
         self.ed_sd_start.setText(str(cfg.get("sd_sched_start", "00:00")))
@@ -704,7 +752,8 @@ class OpenFWPanel(QWidget):
         self.ed_sd_days.setText(str(cfg.get("sd_sched_days", "1111111")))
 
         r2_m = int(cfg.get("r2_mode", 1 if str(cfg.get("r2_enable", "0")) == "1" else 0))
-        self.cmb_r2_mode.setCurrentIndex(max(0, min(2, r2_m)))
+        self.cmb_r2_mode.setCurrentIndex(max(0, min(3, r2_m)))
+        self.spn_r2_snap.setValue(max(10, min(3600, int(cfg.get("r2_snap_interval_sec", 60)))))
         self.chk_r2_sched.setChecked(str(cfg.get("r2_sched_enable", "0")) == "1")
         self.ed_r2_start.setText(str(cfg.get("r2_sched_start", "00:00")))
         self.ed_r2_end.setText(str(cfg.get("r2_sched_end", "23:59")))
@@ -715,6 +764,9 @@ class OpenFWPanel(QWidget):
         self.ed_r2_prefix.setText(str(cfg.get("r2_prefix", "")))
         self.ed_r2_ak.setText(str(cfg.get("r2_access_key", "")))
         self.ed_r2_sk.setText("")
+        self.chk_tunnel.setChecked(str(cfg.get("tunnel_enable", "0")) == "1")
+        self.ed_tunnel_url.setText(str(cfg.get("tunnel_url", "")))
+        self.ed_tunnel_token.setText("")
 
     def _send_ptz(self, *, center: bool = False, motor: int = 0, direction: int = 1) -> None:
         if not self._sync_host():
@@ -863,6 +915,7 @@ class OpenFWPanel(QWidget):
         params: Dict[str, Any] = {
             "sd_rec_mode": sd_m,
             "sd_rec_enable": 1 if sd_m > 0 else 0,
+            "sd_seg_sec": self.spn_sd_seg.value(),
             "sd_post_motion_sec": self.spn_sd_post.value(),
             "sd_sched_enable": 1 if self.chk_sd_sched.isChecked() else 0,
             "sd_sched_start": self.ed_sd_start.text().strip() or "00:00",
@@ -870,6 +923,7 @@ class OpenFWPanel(QWidget):
             "sd_sched_days": self.ed_sd_days.text().strip() or "1111111",
             "r2_mode": r2_m,
             "r2_enable": 1 if r2_m > 0 else 0,
+            "r2_snap_interval_sec": self.spn_r2_snap.value(),
             "r2_sched_enable": 1 if self.chk_r2_sched.isChecked() else 0,
             "r2_sched_start": self.ed_r2_start.text().strip() or "00:00",
             "r2_sched_end": self.ed_r2_end.text().strip() or "23:59",
@@ -879,11 +933,45 @@ class OpenFWPanel(QWidget):
             "r2_bucket": self.ed_r2_bucket.text().strip(),
             "r2_prefix": self.ed_r2_prefix.text().strip(),
             "r2_access_key": self.ed_r2_ak.text().strip(),
+            "tunnel_enable": 1 if self.chk_tunnel.isChecked() else 0,
+            "tunnel_url": self.ed_tunnel_url.text().strip(),
         }
         sk = self.ed_r2_sk.text().strip()
         if sk:
             params["r2_secret_key"] = sk
+        tt = self.ed_tunnel_token.text().strip()
+        if tt:
+            params["tunnel_token"] = tt
         self._run_bg(lambda: self._apply_set(params))
+
+    def _sync_camera_time(self) -> None:
+        if not self._sync_host():
+            return
+        self._run_bg(lambda: self._run_msg_call("Synchronizacja czasu", self.client.sync_time))
+
+    def _test_r2_conn(self) -> None:
+        if not self._sync_host():
+            return
+        self._sig_msg.emit("Testowanie połączenia R2...")
+
+        def _do_test() -> None:
+            try:
+                res = self.client.test_r2()
+                if res.get("ok"):
+                    self._sig_msg.emit("Test R2: OK")
+                else:
+                    self._sig_msg.emit(f"Test R2 błąd: {res.get('error', res)}")
+            except Exception as exc:
+                self._sig_msg.emit(f"Test R2 błąd: {exc}")
+
+        self._run_bg(_do_test)
+
+    def _run_msg_call(self, label: str, fn: Any) -> None:
+        try:
+            res = fn()
+            self._sig_msg.emit(f"{label}: {'OK' if res.get('ok') else res}")
+        except Exception as exc:
+            self._sig_msg.emit(f"{label} błąd: {exc}")
 
     def _flash_mtd7_wifi(self) -> None:
         if not self._sync_host():
