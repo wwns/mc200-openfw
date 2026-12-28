@@ -762,7 +762,7 @@ const HTML_UI = `<!doctype html>
 
   <script>
     let curType = 'all', nextCursor = null, uiWs = null, liveKeepTimer = null, prevBlobUrl = null;
-    let camOnline = false, sirenOn = false, privOn = false, frameCnt = 0, fpsVal = 0, swReg = null;
+    let camOnline = false, sirenOn = false, privOn = false, frameCnt = 0, fpsVal = 0, swReg = null, initialTabHandled = false;
     const loginView = document.getElementById('login-view');
     const appView = document.getElementById('app-view');
     const liveView = document.getElementById('live-view');
@@ -985,6 +985,7 @@ const HTML_UI = `<!doctype html>
         btnPush.style.display = 'none';
         btnPushTest.style.display = 'none';
         btnLogout.style.display = 'none';
+        initialTabHandled = false;
         disconnectLiveWs();
         return;
       }
@@ -995,10 +996,13 @@ const HTML_UI = `<!doctype html>
       if ('PushManager' in window) btnPush.style.display = 'inline-flex';
       btnLogout.style.display = 'inline-flex';
       initPushUi();
-      if (new URLSearchParams(location.search).get('tab') === 'live') {
-        navLive.click();
-      } else {
-        appView.style.display = 'block';
+      if (!initialTabHandled) {
+        initialTabHandled = true;
+        if (new URLSearchParams(location.search).get('tab') === 'live') {
+          navLive.click();
+        } else {
+          appView.style.display = 'block';
+        }
       }
       if (!append) grid.innerHTML = '';
       nextCursor = j.cursor;
