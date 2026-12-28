@@ -214,6 +214,7 @@ static void handle_ws_text(mbedtls_ssl_context *ssl, mbedtls_ctr_drbg_context *d
         char body[512];
         local_http_get(api, body, sizeof(body));
         if (strstr(api, "/api/status") == NULL) {
+            usleep(350000);
             local_http_get("/api/status", body, sizeof(body));
         }
         if (body[0] == '{') {
@@ -322,6 +323,7 @@ static int run_tunnel_session(const tunnel_cfg_t *cfg) {
     time_t last_mjpeg_touch = 0;
     long last_mtime_nsec = -1;
     time_t last_mtime_sec = -1;
+    uint64_t last_frame_ms = 0;
 
     uint8_t rx[4096];
     size_t rx_len = 0;
@@ -339,8 +341,11 @@ static int run_tunnel_session(const tunnel_cfg_t *cfg) {
         }
 
         if (live_on) {
+            struct timespec ts_now;
+            clock_gettime(CLOCK_MONOTONIC, &ts_now);
+            uint64_t now_ms = (uint64_t)ts_now.tv_sec * 1000ULL + (uint64_t)(ts_now.tv_nsec / 1000000L);
             struct stat st;
-            if (stat("/dev/shm/live.jpg", &st) == 0 && st.st_size > 1024 && st.st_size <= 384 * 1024) {
+            if ((now_ms - last_frame_ms) >= 200 && stat("/dev/shm/live.jpg", &st) == 0 && st.st_size > 1024 && st.st_size <= 384 * 1024) {
                 if (st.st_mtime != last_mtime_sec || st.st_mtim.tv_nsec != last_mtime_nsec) {
                     FILE *jf = fopen("/dev/shm/live.jpg", "rb");
                     if (jf) {
@@ -355,6 +360,7 @@ static int run_tunnel_session(const tunnel_cfg_t *cfg) {
                                 }
                                 last_mtime_sec = st.st_mtime;
                                 last_mtime_nsec = st.st_mtim.tv_nsec;
+                                last_frame_ms = now_ms;
                             }
                             free(jbuf);
                         }
