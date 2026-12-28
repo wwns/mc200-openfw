@@ -473,9 +473,13 @@ class OpenFWPanel(QWidget):
         btn_del = QPushButton("Usuń zaznaczone")
         btn_del.setProperty("danger", True)
         btn_del.clicked.connect(self._delete_selected_rec)
+        btn_fmt = QPushButton("Formatuj kartę SD")
+        btn_fmt.setProperty("danger", True)
+        btn_fmt.clicked.connect(self._format_sd_card)
         top.addWidget(btn_ref)
         top.addWidget(btn_dl)
         top.addWidget(btn_del)
+        top.addWidget(btn_fmt)
         lay.addLayout(top)
 
         self.tbl_recs = QTableWidget(0, 2)
@@ -821,6 +825,35 @@ class OpenFWPanel(QWidget):
                 self._sig_msg.emit(f"Błąd usuwania: {exc}")
 
         self._run_bg(_do_del)
+
+    def _format_sd_card(self) -> None:
+        if not self._sync_host():
+            return
+        ans = QMessageBox.warning(
+            self,
+            "Formatowanie karty SD",
+            "Czy na pewno sformatować kartę microSD (FAT32)?\n"
+            "Wszystkie nagrania na karcie zostaną bezpowrotnie usunięte.\n"
+            "(Konfiguracja OpenFW we flashu zostanie zachowana).",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if ans != QMessageBox.Yes:
+            return
+        self._sig_msg.emit("Formatowanie karty microSD w toku...")
+
+        def _do_fmt() -> None:
+            try:
+                res = self.client.format_sd_card()
+                if res.get("ok"):
+                    self._sig_msg.emit(f"Karta SD sformatowana ({res.get('dev', 'OK')}).")
+                    self._sig_recs.emit(self.client.list_recordings())
+                else:
+                    self._sig_msg.emit(f"Błąd formatowania SD: {res.get('error', res)}")
+            except Exception as exc:
+                self._sig_msg.emit(f"Błąd formatowania SD: {exc}")
+
+        self._run_bg(_do_fmt)
 
     def _save_sd_r2_cfg(self) -> None:
         if not self._sync_host():

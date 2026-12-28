@@ -1145,7 +1145,10 @@
             <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
               <div class="card-header" style="padding:0 0 8px;border:0;">
                 <span class="card-title" style="font-size:12.5px;">Nagrania na microSD</span>
-                <button type="button" class="btn" id="btn-rec-refresh" style="padding:4px 9px;font-size:11px;">Odśwież listę</button>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="btn" id="btn-sd-format" style="padding:4px 9px;font-size:11px;color:var(--danger);border-color:rgba(239,68,68,0.4);">Formatuj SD</button>
+                  <button type="button" class="btn" id="btn-rec-refresh" style="padding:4px 9px;font-size:11px;">Odśwież listę</button>
+                </div>
               </div>
               <div id="rec-list" style="max-height:200px;overflow-y:auto;display:grid;gap:6px;font-size:12px;">
                 <div class="muted">Ładowanie...</div>
@@ -1636,6 +1639,26 @@
         });
       }
       document.getElementById('btn-rec-refresh').addEventListener('click', loadRecs);
+      document.getElementById('btn-sd-format').addEventListener('click', function () {
+        if (!confirm('Sformatować kartę microSD (FAT32)? Wszystkie nagrania na karcie zostaną bezpowrotnie usunięte.')) return;
+        const btn = this;
+        const prev = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Formatowanie...';
+        fetch('/api/sd_format', { method: 'POST' })
+          .then(r => r.json())
+          .then(j => {
+            if (j && j.ok) {
+              alert('Karta microSD sformatowana (' + (j.dev || 'OK') + ').');
+              loadRecs();
+              loadSt();
+            } else {
+              alert('Błąd formatowania SD: ' + (j && j.error ? j.error : 'nieznany'));
+            }
+          })
+          .catch(() => alert('Błąd połączenia podczas formatowania SD.'))
+          .finally(() => { btn.disabled = false; btn.textContent = prev; });
+      });
 
       // Copy RTSP
       document.getElementById('copy-rtsp').addEventListener('click', function () {

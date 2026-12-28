@@ -147,6 +147,16 @@ class OpenFWClient:
     def delete_recording(self, name: str) -> Dict[str, Any]:
         return self._get_json("/api/rec_del", {"name": name})
 
+    def format_sd_card(self) -> Dict[str, Any]:
+        req = urllib.request.Request(
+            self.base_url() + "/api/sd_format",
+            data=b"",
+            method="POST",
+            headers={"Cache-Control": "no-store"},
+        )
+        with urllib.request.urlopen(req, timeout=60.0) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+
     def download_recording(self, name: str, dest: Path) -> int:
         url = self.base_url() + "/rec/" + urllib.parse.quote(name, safe="")
         req = urllib.request.Request(url)

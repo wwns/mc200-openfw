@@ -225,6 +225,108 @@ static void handle_rec_delete(int fd, const char *qs) {
     send_resp(fd, "200 OK", "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}", ok ? 11 : 12);
 }
 
+static void handle_sd_format(int fd) {
+    char dev[64] = {0};
+    FILE *mf = fopen("/proc/mounts", "r");
+    if (mf) {
+        char mdev[64], mp[64], rest[128];
+        while (fgets(rest, sizeof(rest), mf)) {}
+        rewind(mf);
+        char line[256];
+        while (fgets(line, sizeof(line), mf)) {
+            if (sscanf(line, "%63s %63s", mdev, mp) == 2 && strcmp(mp, "/tmp/sd") == 0) {
+                if (strncmp(mdev, "/dev/mmcblk", 11) == 0) {
+                    int safe = 1;
+                    for (size_t i = 0; mdev[i]; ++i) {
+                        char c = mdev[i];
+                        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/')) {
+                            safe = 0;
+                            break;
+                        }
+                    }
+                    if (safe) snprintf(dev, sizeof(dev), "%s", mdev);
+                }
+                break;
+            }
+        }
+        fclose(mf);
+    }
+    if (!dev[0]) {
+        if (access("/dev/mmcblk0p1", F_OK) == 0) snprintf(dev, sizeof(dev), "/dev/mmcblk0p1");
+        else if (access("/dev/mmcblk0", F_OK) == 0) snprintf(dev, sizeof(dev), "/dev/mmcblk0");
+    }
+    if (!dev[0]) {
+        send_resp(fd, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"no_sd_card\"}", 34);
+        return;
+    }
+
+    const char *mkfs_bin = NULL;
+    int use_f32 = 0;
+    if (access("/sp_rom/usr/sbin/mkfs.fat", X_OK) == 0) { mkfs_bin = "/sp_rom/usr/sbin/mkfs.fat"; use_f32 = 1; }
+    else if (access("/usr/sbin/mkfs.fat", X_OK) == 0) { mkfs_bin = "/usr/sbin/mkfs.fat"; use_f32 = 1; }
+    else if (access("/sbin/mkfs.vfat", X_OK) == 0) { mkfs_bin = "/sbin/mkfs.vfat"; use_f32 = 0; }
+    if (!mkfs_bin) {
+        send_resp(fd, "500 Err", "application/json", "{\"ok\":false,\"error\":\"no_mkfs\"}", 31);
+        return;
+    }
+
+    int has_bak = 0;
+    FILE *cf = fopen("/tmp/sd/openfw.conf", "r");
+    if (cf) {
+        FILE *bf = fopen("/tmp/openfw_fmt_bak.conf", "w");
+        if (bf) {
+            char buf[512];
+            size_t rn;
+            while ((rn = fread(buf, 1, sizeof(buf), cf)) > 0) fwrite(buf, 1, rn, bf);
+            fclose(bf);
+            has_bak = 1;
+        }
+        fclose(cf);
+    }
+
+    system("killall openfw_rtsp openfw_r2 2>/dev/null; sleep 1; killall -9 openfw_rtsp openfw_r2 2>/dev/null; sync");
+    system("umount /tmp/sd 2>/dev/null || umount -l /tmp/sd 2>/dev/null");
+
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd),
+             use_f32 ? "%s -F 32 -n OPENFW %s >/tmp/sd_format.log 2>&1"
+                     : "%s -n OPENFW %s >/tmp/sd_format.log 2>&1",
+             mkfs_bin, dev);
+    int rc = system(cmd);
+
+    mkdir("/tmp/sd", 0755);
+    snprintf(cmd, sizeof(cmd), "mount %s /tmp/sd >>/tmp/sd_format.log 2>&1", dev);
+    int mrc = system(cmd);
+    mkdir("/tmp/sd/rec", 0755);
+
+    const char *src_cfg = has_bak ? "/tmp/openfw_fmt_bak.conf" : "/tmp/usr_def_audio/openfw.conf";
+    FILE *scf = fopen(src_cfg, "r");
+    if (scf) {
+        FILE *dcf = fopen("/tmp/sd/openfw.conf", "w");
+        if (dcf) {
+            char buf[512];
+            size_t rn;
+            while ((rn = fread(buf, 1, sizeof(buf), scf)) > 0) fwrite(buf, 1, rn, dcf);
+            fclose(dcf);
+        }
+        fclose(scf);
+    }
+    if (has_bak) unlink("/tmp/openfw_fmt_bak.conf");
+
+    system("sleep 1; pidof openfw_rtsp >/dev/null || LD_LIBRARY_PATH=/sp_rom/usr/lib:/openfw/lib $([ -x /openfw/openfw_rtsp ] && echo /openfw/openfw_rtsp || echo /tmp/sd/openfw_rtsp) -f 25 -b 2048 >/tmp/openfw_rtsp.log 2>&1 &");
+    system("pidof openfw_r2 >/dev/null || $([ -x /openfw/openfw_r2 ] && echo /openfw/openfw_r2 || echo /tmp/sd/openfw_r2) >/tmp/openfw_r2.log 2>&1 &");
+
+    if (rc == 0 && mrc == 0) {
+        char out[128];
+        int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"dev\":\"%s\"}", dev);
+        send_resp(fd, "200 OK", "application/json", out, (size_t)ol);
+    } else {
+        char out[128];
+        int ol = snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"format_failed\",\"rc\":%d,\"mrc\":%d}", rc, mrc);
+        send_resp(fd, "500 Err", "application/json", out, (size_t)ol);
+    }
+}
+
 static void handle_stream_mjpg(int fd) {
     if (access("/tmp/openfw_privacy", F_OK) == 0) {
         send_resp(fd, "403 Forbidden", "text/plain", "privacy", 7);
@@ -619,6 +721,8 @@ static void handle_client(int cfd) {
         handle_rec_download(cfd, path + 5);
     } else if (strcmp(path, "/api/rec_del") == 0) {
         handle_rec_delete(cfd, qs);
+    } else if (strcmp(path, "/api/sd_format") == 0 && strcmp(method, "POST") == 0) {
+        handle_sd_format(cfd);
     } else if (strcmp(path, "/api/status") == 0) {
         long total = 0, mfree = 0, up = 0;
         unsigned long long sd_mb = 0;
