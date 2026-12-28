@@ -321,6 +321,8 @@ static int run_tunnel_session(const tunnel_cfg_t *cfg) {
     time_t live_until = 0;
     time_t last_ping = time(NULL);
     time_t last_mjpeg_touch = 0;
+    time_t last_alert_ts = 0;
+    time_t last_alert_chk = 0;
     long last_mtime_nsec = -1;
     time_t last_mtime_sec = -1;
     uint64_t last_frame_ms = 0;
@@ -366,6 +368,27 @@ static int run_tunnel_session(const tunnel_cfg_t *cfg) {
                         }
                         fclose(jf);
                     }
+                }
+            }
+        }
+
+        if ((now - last_alert_chk) >= 1) {
+            last_alert_chk = now;
+            if ((now - last_alert_ts) >= 30 && access("/tmp/openfw_privacy", F_OK) != 0) {
+                int mot_now = 0;
+                unsigned int mc = 0;
+                FILE *mf = fopen("/tmp/openfw_motion_state", "r");
+                if (mf) {
+                    if (fscanf(mf, "motion=%d count=%u", &mot_now, &mc) >= 1 && mot_now == 1) {
+                        char alert_msg[128];
+                        int al = snprintf(alert_msg, sizeof(alert_msg),
+                                          "{\"type\":\"alert\",\"motion\":1,\"count\":%u,\"ts\":%ld}",
+                                          mc, (long)now);
+                        if (al > 0 && ws_send_frame(&ssl, &ctr_drbg, 0x1, (const uint8_t *)alert_msg, (size_t)al) == 0) {
+                            last_alert_ts = now;
+                        }
+                    }
+                    fclose(mf);
                 }
             }
         }

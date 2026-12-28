@@ -8,6 +8,41 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
+function b64uEncode(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function b64uDecode(str) {
+  const pad = "=".repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function concatBytes(...arrays) {
+  let len = 0;
+  for (const a of arrays) len += a.length;
+  const out = new Uint8Array(len);
+  let off = 0;
+  for (const a of arrays) { out.set(a, off); off += a.length; }
+  return out;
+}
+
+async function hkdfBits(ikmBytes, saltBytes, infoBytes, bitLen) {
+  const key = await crypto.subtle.importKey("raw", ikmBytes, "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: saltBytes, info: infoBytes },
+    key,
+    bitLen
+  );
+  return new Uint8Array(bits);
+}
+
 async function hmacHex(secret, msg) {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -105,6 +140,84 @@ export class CamBridge {
     this.env = env;
     this.camWs = null;
     this.uiSet = new Set();
+    this.lastPushMs = 0;
+    this.state.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);" +
+      "CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT, auth TEXT, created_at INTEGER);"
+    );
+  }
+
+  async getVapid() {
+    const rows = [...this.state.storage.sql.exec("SELECT v FROM kv WHERE k='vapid_jwk'")];
+    let jwk;
+    if (rows.length > 0) {
+      jwk = JSON.parse(rows[0].v);
+    } else {
+      const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+      jwk = await crypto.subtle.exportKey("jwk", kp.privateKey);
+      this.state.storage.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES ('vapid_jwk', ?)", JSON.stringify(jwk));
+    }
+    const pubRaw = concatBytes(new Uint8Array([0x04]), b64uDecode(jwk.x), b64uDecode(jwk.y));
+    const privKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    return { pubB64u: b64uEncode(pubRaw), privKey };
+  }
+
+  async sendWebPush(sub, payloadObj) {
+    const { pubB64u, privKey } = await this.getVapid();
+    const enc = new TextEncoder();
+    const aud = new URL(sub.endpoint).origin;
+    const hdrB64 = b64uEncode(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+    const payB64 = b64uEncode(enc.encode(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 43200, sub: "mailto:openfw@example.com" })));
+    const unsigned = `${hdrB64}.${payB64}`;
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privKey, enc.encode(unsigned));
+    const jwt = `${unsigned}.${b64uEncode(sig)}`;
+
+    const uaPub = b64uDecode(sub.p256dh);
+    const authSec = b64uDecode(sub.auth);
+    const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+    const asPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+    const uaKey = await crypto.subtle.importKey("raw", uaPub, { name: "ECDH", namedCurve: "P-256" }, false, []);
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, eph.privateKey, 256));
+
+    const ikm = await hkdfBits(shared, authSec, concatBytes(enc.encode("WebPush: info\0"), uaPub, asPub), 256);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const cekBytes = await hkdfBits(ikm, salt, enc.encode("Content-Encoding: aes128gcm\0"), 128);
+    const nonce = await hkdfBits(ikm, salt, enc.encode("Content-Encoding: nonce\0"), 96);
+    const cek = await crypto.subtle.importKey("raw", cekBytes, "AES-GCM", false, ["encrypt"]);
+    const plain = concatBytes(enc.encode(JSON.stringify(payloadObj)), new Uint8Array([0x02]));
+    const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, cek, plain));
+
+    const rs = new Uint8Array([0x00, 0x00, 0x10, 0x00, 65]);
+    const body = concatBytes(salt, rs, asPub, cipher);
+
+    const resp = await fetch(sub.endpoint, {
+      method: "POST",
+      headers: {
+        "Authorization": `vapid t=${jwt}, k=${pubB64u}`,
+        "Content-Encoding": "aes128gcm",
+        "Content-Type": "application/octet-stream",
+        "TTL": "300",
+        "Urgency": "high",
+      },
+      body,
+    });
+    if (resp.status === 404 || resp.status === 410) {
+      this.state.storage.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", sub.endpoint);
+    }
+    return resp.status;
+  }
+
+  async broadcastPush(payloadObj) {
+    const subs = [...this.state.storage.sql.exec("SELECT endpoint, p256dh, auth FROM push_subs")];
+    const results = [];
+    for (const s of subs) {
+      try {
+        results.push(await this.sendWebPush(s, payloadObj));
+      } catch {
+        results.push(0);
+      }
+    }
+    return results;
   }
 
   broadcastText(obj) {
@@ -116,6 +229,38 @@ export class CamBridge {
 
   async fetch(req) {
     const url = new URL(req.url);
+
+    if (url.pathname === "/_push/key") {
+      const { pubB64u } = await this.getVapid();
+      return jsonResp({ ok: true, key: pubB64u });
+    }
+    if (url.pathname === "/_push/sub" && req.method === "POST") {
+      const b = await req.json();
+      const ep = String(b?.endpoint || "");
+      const p256 = String(b?.keys?.p256dh || "");
+      const auth = String(b?.keys?.auth || "");
+      if (!ep.startsWith("https://") || !p256 || !auth) return jsonResp({ ok: false, error: "bad_sub" }, 400);
+      this.state.storage.sql.exec(
+        "INSERT OR REPLACE INTO push_subs (endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?)",
+        ep, p256, auth, Math.floor(Date.now() / 1000)
+      );
+      return jsonResp({ ok: true });
+    }
+    if (url.pathname === "/_push/unsub" && req.method === "POST") {
+      const b = await req.json();
+      const ep = String(b?.endpoint || "");
+      if (ep) this.state.storage.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", ep);
+      return jsonResp({ ok: true });
+    }
+    if (url.pathname === "/_push/test" && req.method === "POST") {
+      const res = await this.broadcastPush({
+        title: "OpenFW MC200 — Test",
+        body: "Powiadomienia push działają poprawnie!",
+        url: "/?tab=live",
+      });
+      return jsonResp({ ok: true, sent: res.length, statuses: res });
+    }
+
     if (req.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected WebSocket", { status: 426 });
     }
@@ -136,9 +281,23 @@ export class CamBridge {
           server.send(JSON.stringify({ cmd: "status" }));
         } catch {}
       }
-      server.addEventListener("message", (ev) => {
+      server.addEventListener("message", async (ev) => {
         if (typeof ev.data === "string") {
           this.broadcastText(ev.data);
+          try {
+            const j = JSON.parse(ev.data);
+            if (j.type === "alert" && j.motion) {
+              const nowMs = Date.now();
+              if (nowMs - this.lastPushMs >= 30000) {
+                this.lastPushMs = nowMs;
+                await this.broadcastPush({
+                  title: "MC200: Wykryto ruch!",
+                  body: "Kliknij, aby otworzyć podgląd na żywo",
+                  url: "/?tab=live",
+                });
+              }
+            }
+          } catch {}
         } else {
           for (const ws of this.uiSet) {
             try { ws.send(ev.data); } catch { this.uiSet.delete(ws); }
@@ -201,6 +360,35 @@ export default {
       return new Response("R2 binding BUCKET missing in wrangler.toml.", { status: 503 });
     }
 
+    if (path === "/manifest.webmanifest") {
+      return new Response(JSON.stringify({
+        name: "OpenFW MC200 — R2 & Live",
+        short_name: "MC200 Live",
+        start_url: "/?tab=live",
+        display: "standalone",
+        background_color: "#0b0f17",
+        theme_color: "#0b0f17",
+        icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
+
+    if (path === "/icon.svg") {
+      return new Response(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" rx="28" fill="#0b0f17"/><circle cx="64" cy="64" r="34" fill="#1b2434" stroke="#38bdf8" stroke-width="6"/><circle cx="64" cy="64" r="14" fill="#38bdf8"/></svg>',
+        { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }
+      );
+    }
+
+    if (path === "/sw.js") {
+      return new Response(SW_JS, {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
+
     if (path === "/ws/cam") {
       if (!env.CAM_BRIDGE) return new Response("CAM_BRIDGE binding missing.", { status: 503 });
       const auth = req.headers.get("Authorization") || "";
@@ -243,6 +431,20 @@ export default {
     if (path.startsWith("/api/")) {
       const authed = await verifySession(req, String(env.VIEWER_PIN));
       if (!authed) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+
+      if (path.startsWith("/api/push/")) {
+        if (!env.CAM_BRIDGE) return jsonResp({ ok: false, error: "no_bridge" }, 503);
+        const id = env.CAM_BRIDGE.idFromName("default");
+        const stub = env.CAM_BRIDGE.get(id);
+        const mapPath = path === "/api/push/key" ? "/_push/key"
+          : path === "/api/push/subscribe" ? "/_push/sub"
+          : path === "/api/push/unsubscribe" ? "/_push/unsub"
+          : path === "/api/push/test" ? "/_push/test" : "";
+        if (!mapPath) return jsonResp({ ok: false, error: "not_found" }, 404);
+        const fwdUrl = new URL(req.url);
+        fwdUrl.pathname = mapPath;
+        return stub.fetch(new Request(fwdUrl.toString(), req));
+      }
 
       if (path === "/api/list" && req.method === "GET") {
         const prefix = url.searchParams.get("prefix") || "";
@@ -358,11 +560,37 @@ export default {
   },
 };
 
+const SW_JS = `self.addEventListener("push", (ev) => {
+  let d = { title: "OpenFW MC200", body: "Wykryto zdarzenie", url: "/?tab=live" };
+  try { if (ev.data) d = Object.assign(d, ev.data.json()); } catch {}
+  ev.waitUntil(self.registration.showNotification(d.title, {
+    body: d.body,
+    icon: "/icon.svg",
+    badge: "/icon.svg",
+    tag: "mc200-motion",
+    renotify: true,
+    data: { url: d.url || "/?tab=live" }
+  }));
+});
+self.addEventListener("notificationclick", (ev) => {
+  ev.notification.close();
+  const target = (ev.notification.data && ev.notification.data.url) || "/?tab=live";
+  ev.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+    for (const c of list) {
+      if ("focus" in c) return c.focus();
+    }
+    return clients.openWindow(target);
+  }));
+});`;
+
 const HTML_UI = `<!doctype html>
 <html lang="pl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b0f17">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg">
   <title>OpenFW — R2 Cloud & Live</title>
   <style>
     :root {
@@ -418,6 +646,8 @@ const HTML_UI = `<!doctype html>
     <div class="brand">OpenFW <span>R2 & Live</span></div>
     <button class="btn active" id="nav-r2" style="display:none;">Nagrania R2</button>
     <button class="btn" id="nav-live" style="display:none;">Na żywo (WSS)</button>
+    <button class="btn" id="btn-push" style="display:none;">Alerty: OFF</button>
+    <button class="btn" id="btn-push-test" style="display:none;">Test Push</button>
     <button class="btn" id="btn-logout" style="display:none;">Wyloguj</button>
   </div>
 
@@ -478,12 +708,14 @@ const HTML_UI = `<!doctype html>
 
   <script>
     let curType = 'all', nextCursor = null, uiWs = null, liveKeepTimer = null, prevBlobUrl = null;
-    let camOnline = false, sirenOn = false, privOn = false, frameCnt = 0, fpsVal = 0;
+    let camOnline = false, sirenOn = false, privOn = false, frameCnt = 0, fpsVal = 0, swReg = null;
     const loginView = document.getElementById('login-view');
     const appView = document.getElementById('app-view');
     const liveView = document.getElementById('live-view');
     const navR2 = document.getElementById('nav-r2');
     const navLive = document.getElementById('nav-live');
+    const btnPush = document.getElementById('btn-push');
+    const btnPushTest = document.getElementById('btn-push-test');
     const btnLogout = document.getElementById('btn-logout');
     const grid = document.getElementById('grid');
     const modal = document.getElementById('modal');
@@ -493,6 +725,65 @@ const HTML_UI = `<!doctype html>
     const livePriv = document.getElementById('live-priv');
     const liveHud = document.getElementById('live-hud');
     const liveMeta = document.getElementById('live-meta');
+
+    function urlB64ToU8(s) {
+      const p = '='.repeat((4 - (s.length % 4)) % 4);
+      const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+      const a = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+      return a;
+    }
+
+    async function initPushUi() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+      try {
+        swReg = await navigator.serviceWorker.register('/sw.js');
+        const sub = await swReg.pushManager.getSubscription();
+        btnPush.textContent = sub ? 'Alerty: ON' : 'Alerty: OFF';
+        btnPush.classList.toggle('active', !!sub);
+        btnPushTest.style.display = sub ? 'inline-flex' : 'none';
+      } catch {}
+    }
+
+    btnPush.onclick = async () => {
+      if (!swReg) return;
+      try {
+        const cur = await swReg.pushManager.getSubscription();
+        if (cur) {
+          await fetch('/api/push/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: cur.endpoint }),
+          });
+          await cur.unsubscribe();
+          btnPush.textContent = 'Alerty: OFF';
+          btnPush.classList.remove('active');
+          btnPushTest.style.display = 'none';
+          return;
+        }
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') { alert('Zezwól na powiadomienia w przeglądarce.'); return; }
+        const kr = await fetch('/api/push/key').then(r => r.json());
+        const sub = await swReg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlB64ToU8(kr.key),
+        });
+        await fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sub.toJSON()),
+        });
+        btnPush.textContent = 'Alerty: ON';
+        btnPush.classList.add('active');
+        btnPushTest.style.display = 'inline-flex';
+      } catch (e) {
+        alert('Błąd subskrypcji Push: ' + (e && e.message ? e.message : e));
+      }
+    };
+
+    btnPushTest.onclick = async () => {
+      await fetch('/api/push/test', { method: 'POST' });
+    };
 
     setInterval(() => { fpsVal = frameCnt; frameCnt = 0; updateHud(); }, 1000);
     function updateHud() {
@@ -637,16 +928,24 @@ const HTML_UI = `<!doctype html>
         liveView.style.display = 'none';
         navR2.style.display = 'none';
         navLive.style.display = 'none';
+        btnPush.style.display = 'none';
+        btnPushTest.style.display = 'none';
         btnLogout.style.display = 'none';
         disconnectLiveWs();
         return;
       }
       const j = await r.json();
       loginView.style.display = 'none';
-      appView.style.display = 'block';
       navR2.style.display = 'inline-flex';
       navLive.style.display = 'inline-flex';
+      if ('PushManager' in window) btnPush.style.display = 'inline-flex';
       btnLogout.style.display = 'inline-flex';
+      initPushUi();
+      if (new URLSearchParams(location.search).get('tab') === 'live') {
+        navLive.click();
+      } else {
+        appView.style.display = 'block';
+      }
       if (!append) grid.innerHTML = '';
       nextCursor = j.cursor;
       document.getElementById('btn-more').style.display = j.truncated ? 'inline-flex' : 'none';
