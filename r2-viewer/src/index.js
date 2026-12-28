@@ -535,6 +535,10 @@ const HTML_UI = `<!doctype html>
       uiWs.onclose = () => {
         camOnline = false; updateHud();
         if (liveKeepTimer) { clearInterval(liveKeepTimer); liveKeepTimer = null; }
+        uiWs = null;
+        if (liveView.style.display === 'block') {
+          setTimeout(() => { if (liveView.style.display === 'block') connectLiveWs(); }, 3000);
+        }
       };
     }
 
