@@ -408,6 +408,7 @@ const HTML_UI = `<!doctype html>
     .live-stage { width: 100%; aspect-ratio: 16/9; max-height: 70vh; background: #05080d; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; position: relative; }
     .live-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
     .live-hud { position: absolute; top: 10px; left: 10px; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+    .live-priv { display: none; text-align: center; color: var(--muted); font-size: 14px; padding: 20px; }
     .ptz-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
     .muted { color: var(--muted); font-size: 13px; }
   </style>
@@ -449,6 +450,7 @@ const HTML_UI = `<!doctype html>
     <div class="live-box">
       <div class="live-stage">
         <div class="live-hud" id="live-hud">Tunel: łączenie...</div>
+        <div class="live-priv" id="live-priv">Tryb prywatny aktywny — kamera zaparkowana, podgląd wyłączony.</div>
         <img id="live-img" alt="Podgląd na żywo">
       </div>
       <div class="ptz-bar">
@@ -488,6 +490,7 @@ const HTML_UI = `<!doctype html>
     const modalBody = document.getElementById('modal-body');
     const modalTitle = document.getElementById('modal-title');
     const liveImg = document.getElementById('live-img');
+    const livePriv = document.getElementById('live-priv');
     const liveHud = document.getElementById('live-hud');
     const liveMeta = document.getElementById('live-meta');
 
@@ -522,10 +525,20 @@ const HTML_UI = `<!doctype html>
               document.getElementById('btn-siren-toggle').textContent = sirenOn ? 'Syrena: ON' : 'Syrena: OFF';
               document.getElementById('btn-priv-toggle').textContent = privOn ? 'Prywatność: ON' : 'Prywatność: OFF';
               liveMeta.textContent = 'Pan ' + j.pan + '° • Tilt ' + j.tilt + '° • EV ' + j.ev;
+              if (privOn) {
+                liveImg.style.display = 'none';
+                liveImg.removeAttribute('src');
+                if (prevBlobUrl) { URL.revokeObjectURL(prevBlobUrl); prevBlobUrl = null; }
+                livePriv.style.display = 'block';
+              } else {
+                livePriv.style.display = 'none';
+                liveImg.style.display = 'block';
+              }
             }
           } catch {}
           return;
         }
+        if (privOn) return;
         frameCnt++;
         const u = URL.createObjectURL(ev.data);
         liveImg.src = u;
