@@ -721,12 +721,17 @@ static bool is_idr_stream(const IMPEncoderStream& stream) {
     return false;
 }
 
+static bool is_sd_mounted() {
+    struct stat st_tmp, st_sd;
+    return (stat("/tmp", &st_tmp) == 0 && stat("/tmp/sd", &st_sd) == 0 && st_tmp.st_dev != st_sd.st_dev);
+}
+
 static void* encoder_thread_fn(void*) {
     mp4_mux_t* rec_mp4 = nullptr;
     char rec_fname[128] = {0};
     std::vector<uint8_t> rec_frame;
     time_t rec_start = 0;
-    mkdir("/tmp/sd/rec", 0755);
+    if (is_sd_mounted()) mkdir("/tmp/sd/rec", 0755);
 
     while (g_running) {
         if (IMP_Encoder_PollingStream(0, 1000) < 0) continue;
@@ -752,7 +757,9 @@ static void* encoder_thread_fn(void*) {
         int tz_m = get_tz_min();
         bool sched_ok = is_schedule_active(now.tv_sec, tz_m, g_sd_sched_enable, g_sd_sched_start, g_sd_sched_end, g_sd_sched_days);
         bool mot_ok = (rmode == 2) && (g_last_motion_ts > 0) && ((now.tv_sec - g_last_motion_ts) <= g_sd_post_motion_sec);
-        bool want_rec = sched_ok && (rmode == 1 || mot_ok);
+        bool sd_ok = is_sd_mounted();
+        if (sd_ok) mkdir("/tmp/sd/rec", 0755);
+        bool want_rec = sd_ok && sched_ok && (rmode == 1 || mot_ok);
         if (want_rec) {
             bool idr = is_idr_stream(stream);
             if ((rec_mp4 == nullptr && idr) || (rec_mp4 != nullptr && (now.tv_sec - rec_start) >= g_sd_seg_sec && idr)) {
