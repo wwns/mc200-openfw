@@ -572,6 +572,26 @@ export default {
         return jsonResp({ ok: true });
       }
 
+      if (path === "/api/files/delete" && req.method === "POST") {
+        let body;
+        try { body = await req.json(); } catch { return jsonResp({ ok: false, error: "bad_json" }, 400); }
+        const raw = Array.isArray(body?.keys) ? body.keys : [];
+        const delSet = new Set();
+        for (const k of raw) {
+          const key = String(k || "");
+          if (!isValidKey(key)) continue;
+          delSet.add(key);
+          if (/(^|\/)recordings\/.*\.mp4$/i.test(key)) {
+            delSet.add(key.replace(/\.mp4$/i, ".jpg"));
+          }
+        }
+        const all = Array.from(delSet);
+        for (let i = 0; i < all.length; i += 500) {
+          await env.BUCKET.delete(all.slice(i, i + 500));
+        }
+        return jsonResp({ ok: true, deleted: raw.length });
+      }
+
       return jsonResp({ ok: false, error: "not_found" }, 404);
     }
 
@@ -646,9 +666,29 @@ const HTML_UI = `<!doctype html>
     .btn-danger { color: var(--danger); }
     input { background: var(--elev); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
     .wrap { max-width: 1200px; margin: 0 auto; padding: 16px; }
-    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+    .mgr-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; justify-content: space-between; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+    .mgr-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .mgr-bar .btn { min-height: 36px; padding: 6px 10px; font-size: 12.5px; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+    .grid.view-sm { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; }
+    .grid.view-list { display: flex; flex-direction: column; gap: 6px; }
+    .card { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+    .card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.28); }
+    .sel-chk { position: absolute; top: 8px; left: 8px; z-index: 4; width: 24px; height: 24px; margin: 0; cursor: pointer; accent-color: var(--accent); filter: drop-shadow(0 1px 3px rgba(0,0,0,0.85)); }
+    .grid.view-sm .meta { padding: 6px 8px; gap: 2px; }
+    .grid.view-sm .name, .grid.view-sm .actions { display: none; }
+    .grid.view-sm .sub { font-size: 10.5px; flex-direction: column; gap: 1px; }
+    .grid.view-sm .vid-pill { font-size: 10px; padding: 2px 5px; left: 6px; bottom: 6px; }
+    .grid.view-list .card { flex-direction: row; align-items: center; padding: 6px 10px; gap: 10px; }
+    .grid.view-list .sel-chk { position: static; flex-shrink: 0; width: 22px; height: 22px; filter: none; }
+    .grid.view-list .thumb, .grid.view-list .vid-wrap, .grid.view-list .vid-badge { width: 64px; height: 42px; aspect-ratio: auto; flex-shrink: 0; border-radius: 6px; font-size: 11px; }
+    .grid.view-list .vid-pill { display: none; }
+    .grid.view-list .meta { flex: 1; min-width: 0; padding: 0; gap: 3px; }
+    .grid.view-list .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+    .grid.view-list .actions { margin-top: 0; flex-shrink: 0; }
+    .grid.view-list .actions .btn { min-height: 32px; padding: 4px 8px; font-size: 12px; }
     .thumb { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #05080d; cursor: pointer; display: block; }
     .vid-wrap { position: relative; width: 100%; aspect-ratio: 16/9; background: #05080d; cursor: pointer; overflow: hidden; }
     .vid-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -679,6 +719,9 @@ const HTML_UI = `<!doctype html>
       .nav-row { width: 100%; }
       .nav-row .btn { flex: 1 1 calc(50% - 6px); font-size: 12.5px; }
       .ptz-extras { width: 100%; }
+      .grid.view-sm { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      .grid.view-list .card { flex-wrap: wrap; }
+      .grid.view-list .actions { width: 100%; justify-content: flex-end; }
     }
     .muted { color: var(--muted); font-size: 13px; }
   </style>
@@ -713,6 +756,17 @@ const HTML_UI = `<!doctype html>
       <input type="text" id="prefix-inp" placeholder="Prefix (opcjonalny)" style="width:160px;">
       <button class="btn" id="btn-refresh">Odśwież</button>
       <span class="muted" id="count-lbl"></span>
+    </div>
+    <div class="mgr-bar">
+      <div class="mgr-group">
+        <button class="btn" id="btn-sel-all">Zaznacz wszystkie</button>
+        <button class="btn btn-danger" id="btn-del-sel" disabled>Usuń zaznaczone (0)</button>
+      </div>
+      <div class="mgr-group">
+        <button class="btn" data-view="lg">Duże</button>
+        <button class="btn" data-view="sm">Małe</button>
+        <button class="btn" data-view="list">Lista</button>
+      </div>
     </div>
     <div class="grid" id="grid"></div>
     <div style="margin-top:16px;text-align:center;">
@@ -1004,12 +1058,29 @@ const HTML_UI = `<!doctype html>
           appView.style.display = 'block';
         }
       }
-      if (!append) grid.innerHTML = '';
+      if (!append) {
+        grid.innerHTML = '';
+        selectedKeys.clear();
+      }
       nextCursor = j.cursor;
       document.getElementById('btn-more').style.display = j.truncated ? 'inline-flex' : 'none';
       (j.items || []).forEach((it) => {
         const card = document.createElement('div');
-        card.className = 'card';
+        card.className = 'card' + (selectedKeys.has(it.key) ? ' selected' : '');
+        card.dataset.key = it.key;
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'sel-chk';
+        chk.checked = selectedKeys.has(it.key);
+        chk.setAttribute('aria-label', 'Zaznacz ' + it.key);
+        chk.onclick = (e) => e.stopPropagation();
+        chk.onchange = () => {
+          if (chk.checked) selectedKeys.add(it.key);
+          else selectedKeys.delete(it.key);
+          card.classList.toggle('selected', chk.checked);
+          updateSelBar();
+        };
+        card.appendChild(chk);
         const isImg = /\\.(jpg|jpeg)$/i.test(it.key);
         const isMp4 = /\\.mp4$/i.test(it.key);
         if (isImg) {
@@ -1059,7 +1130,10 @@ const HTML_UI = `<!doctype html>
         del.onclick = async () => {
           if (!confirm('Usunąć z R2: ' + it.key + '?')) return;
           await fetch('/api/file?key=' + encodeURIComponent(it.key), { method: 'DELETE' });
+          selectedKeys.delete(it.key);
           card.remove();
+          document.getElementById('count-lbl').textContent = 'Obiekty: ' + grid.children.length;
+          updateSelBar();
         };
         acts.appendChild(dl);
         acts.appendChild(del);
@@ -1070,7 +1144,74 @@ const HTML_UI = `<!doctype html>
         grid.appendChild(card);
       });
       document.getElementById('count-lbl').textContent = 'Obiekty: ' + grid.children.length;
+      updateSelBar();
     }
+
+    const selectedKeys = new Set();
+    const btnSelAll = document.getElementById('btn-sel-all');
+    const btnDelSel = document.getElementById('btn-del-sel');
+    function updateSelBar() {
+      const n = selectedKeys.size;
+      const total = grid.children.length;
+      btnDelSel.textContent = 'Usuń zaznaczone (' + n + ')';
+      btnDelSel.disabled = n === 0;
+      btnSelAll.textContent = (total > 0 && n === total) ? 'Odznacz wszystkie' : 'Zaznacz wszystkie';
+    }
+    btnSelAll.onclick = () => {
+      const cards = Array.from(grid.children);
+      const allSel = cards.length > 0 && selectedKeys.size === cards.length;
+      selectedKeys.clear();
+      cards.forEach((c) => {
+        const chk = c.querySelector('.sel-chk');
+        if (!allSel) {
+          selectedKeys.add(c.dataset.key);
+          c.classList.add('selected');
+          if (chk) chk.checked = true;
+        } else {
+          c.classList.remove('selected');
+          if (chk) chk.checked = false;
+        }
+      });
+      updateSelBar();
+    };
+    btnDelSel.onclick = async () => {
+      const keys = Array.from(selectedKeys);
+      if (!keys.length) return;
+      if (!confirm('Usunąć ' + keys.length + ' zaznaczonych plików z R2?')) return;
+      btnDelSel.disabled = true;
+      btnDelSel.textContent = 'Usuwanie...';
+      try {
+        const r = await fetch('/api/files/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keys }),
+        });
+        if (!r.ok) { alert('Błąd usuwania plików'); updateSelBar(); return; }
+        Array.from(grid.children).forEach((c) => {
+          if (selectedKeys.has(c.dataset.key)) c.remove();
+        });
+        selectedKeys.clear();
+        document.getElementById('count-lbl').textContent = 'Obiekty: ' + grid.children.length;
+        updateSelBar();
+      } catch {
+        alert('Błąd połączenia podczas usuwania');
+        updateSelBar();
+      }
+    };
+
+    function applyViewMode(mode) {
+      const m = (mode === 'sm' || mode === 'list') ? mode : 'lg';
+      try { localStorage.setItem('r2_view_mode', m); } catch {}
+      grid.classList.toggle('view-sm', m === 'sm');
+      grid.classList.toggle('view-list', m === 'list');
+      document.querySelectorAll('[data-view]').forEach((b) => {
+        b.classList.toggle('active', b.getAttribute('data-view') === m);
+      });
+    }
+    document.querySelectorAll('[data-view]').forEach((b) => {
+      b.onclick = () => applyViewMode(b.getAttribute('data-view'));
+    });
+    try { applyViewMode(localStorage.getItem('r2_view_mode') || 'lg'); } catch { applyViewMode('lg'); }
 
     document.querySelectorAll('[data-type]').forEach((b) => {
       b.onclick = () => {
