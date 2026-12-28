@@ -1433,13 +1433,13 @@ static void* ivs_thread_fn(void*) {
                 ptz_abs_frac(ptz_fd, 1, 0, 70, 440, 1);
             } else {
                 unlink("/tmp/openfw_privacy");
-                ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
+                ptz_abs_frac(ptz_fd, 1, 35, 70, 440, 1);
                 ivs_flush_frames(5);
                 scan_active = true;
                 scan_step = 0;
                 scan_hit_cnt = 0;
                 scan_step_end_ms = 0;
-                ignore_until_ms = now_ms() + 1000;
+                ignore_until_ms = now_ms() + 1500;
                 patrol_active = false;
                 track_lock = false;
             }
@@ -1458,15 +1458,15 @@ static void* ivs_thread_fn(void*) {
             if (scan_step_end_ms == 0) {
                 static const int scan_angles[6] = { 30, 90, 150, 210, 270, 320 };
                 if (scan_step < 6) {
-                    ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
+                    ptz_abs_frac(ptz_fd, 1, 35, 70, 440, 1);
                     ptz_abs_frac(ptz_fd, 0, scan_angles[scan_step], 340, 440, 1);
                     ivs_flush_frames(5);
                     scan_hit_cnt = 0;
-                    ignore_until_ms = now_ms() + 900;
-                    scan_step_end_ms = ignore_until_ms + 900;
+                    ignore_until_ms = now_ms() + ((scan_step == 0) ? 3500 : 1800);
+                    scan_step_end_ms = ignore_until_ms + 1000;
                 } else {
                     scan_active = false;
-                    ptz_abs_frac(ptz_fd, 1, 15, 70, 440, 1);
+                    ptz_abs_frac(ptz_fd, 1, 35, 70, 440, 1);
                     ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
                     ivs_flush_frames(5);
                     ignore_until_ms = now_ms() + 800;
