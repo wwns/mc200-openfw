@@ -676,7 +676,8 @@ const HTML_UI = `<!doctype html>
     .grid.view-list { display: flex; flex-direction: column; gap: 6px; }
     .card { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
     .card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.28); }
-    .sel-chk { position: absolute; top: 8px; left: 8px; z-index: 4; width: 24px; height: 24px; margin: 0; cursor: pointer; accent-color: var(--accent); filter: drop-shadow(0 1px 3px rgba(0,0,0,0.85)); }
+    .sel-chk { display: none; position: absolute; top: 8px; left: 8px; z-index: 4; width: 24px; height: 24px; margin: 0; cursor: pointer; accent-color: var(--accent); filter: drop-shadow(0 1px 3px rgba(0,0,0,0.85)); }
+    .grid.edit-mode .sel-chk { display: block; }
     .grid.view-sm .meta { padding: 6px 8px; gap: 2px; }
     .grid.view-sm .name, .grid.view-sm .actions { display: none; }
     .grid.view-sm .sub { font-size: 10.5px; flex-direction: column; gap: 1px; }
@@ -759,8 +760,9 @@ const HTML_UI = `<!doctype html>
     </div>
     <div class="mgr-bar">
       <div class="mgr-group">
-        <button class="btn" id="btn-sel-all">Zaznacz wszystkie</button>
-        <button class="btn btn-danger" id="btn-del-sel" disabled>Usuń zaznaczone (0)</button>
+        <button class="btn" id="btn-edit">Edycja</button>
+        <button class="btn" id="btn-sel-all" style="display:none;">Zaznacz wszystkie</button>
+        <button class="btn btn-danger" id="btn-del-sel" style="display:none;" disabled>Usuń zaznaczone (0)</button>
       </div>
       <div class="mgr-group">
         <button class="btn" data-view="lg">Duże</button>
@@ -1088,7 +1090,7 @@ const HTML_UI = `<!doctype html>
           img.className = 'thumb';
           img.loading = 'lazy';
           img.src = '/api/file?key=' + encodeURIComponent(it.key);
-          img.onclick = () => openModal(it);
+          img.onclick = () => editMode ? toggleCardSel(card, it.key) : openModal(it);
           card.appendChild(img);
         } else if (isMp4 && it.thumb) {
           const vw = document.createElement('div');
@@ -1101,13 +1103,13 @@ const HTML_UI = `<!doctype html>
           pill.textContent = '▶ Odtwórz MP4';
           vw.appendChild(img);
           vw.appendChild(pill);
-          vw.onclick = () => openModal(it);
+          vw.onclick = () => editMode ? toggleCardSel(card, it.key) : openModal(it);
           card.appendChild(vw);
         } else {
           const vb = document.createElement('div');
           vb.className = 'vid-badge';
           vb.textContent = isMp4 ? '▶ Odtwórz MP4' : '⬇ Surowy strumień H.264';
-          vb.onclick = () => isMp4 ? openModal(it) : window.open('/api/file?dl=1&key=' + encodeURIComponent(it.key));
+          vb.onclick = () => editMode ? toggleCardSel(card, it.key) : (isMp4 ? openModal(it) : window.open('/api/file?dl=1&key=' + encodeURIComponent(it.key)));
           card.appendChild(vb);
         }
         const meta = document.createElement('div');
@@ -1147,9 +1149,38 @@ const HTML_UI = `<!doctype html>
       updateSelBar();
     }
 
+    let editMode = false;
     const selectedKeys = new Set();
+    const btnEdit = document.getElementById('btn-edit');
     const btnSelAll = document.getElementById('btn-sel-all');
     const btnDelSel = document.getElementById('btn-del-sel');
+    function toggleCardSel(card, key) {
+      const chk = card.querySelector('.sel-chk');
+      const next = !selectedKeys.has(key);
+      if (next) selectedKeys.add(key);
+      else selectedKeys.delete(key);
+      card.classList.toggle('selected', next);
+      if (chk) chk.checked = next;
+      updateSelBar();
+    }
+    function setEditMode(on) {
+      editMode = !!on;
+      grid.classList.toggle('edit-mode', editMode);
+      btnEdit.classList.toggle('active', editMode);
+      btnEdit.textContent = editMode ? 'Zakończ edycję' : 'Edycja';
+      btnSelAll.style.display = editMode ? 'inline-flex' : 'none';
+      btnDelSel.style.display = editMode ? 'inline-flex' : 'none';
+      if (!editMode) {
+        selectedKeys.clear();
+        Array.from(grid.children).forEach((c) => {
+          c.classList.remove('selected');
+          const chk = c.querySelector('.sel-chk');
+          if (chk) chk.checked = false;
+        });
+      }
+      updateSelBar();
+    }
+    btnEdit.onclick = () => setEditMode(!editMode);
     function updateSelBar() {
       const n = selectedKeys.size;
       const total = grid.children.length;
