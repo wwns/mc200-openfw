@@ -766,12 +766,15 @@ static void handle_net_setup(int fd, const char *req, ssize_t req_len) {
     for (int i = 0; i < 2; ++i) {
         if (i == 0 && access("/tmp/usr_def_audio", W_OK) != 0) continue;
         if (i == 1 && access("/tmp/sd", W_OK) != 0) continue;
+        unlink(wpa_paths[i]);
         FILE *f = fopen(wpa_paths[i], "w");
         if (f) {
             fprintf(f, "ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n\nnetwork={\n    ssid=\"%s\"\n", ssid);
             if (psk[0]) fprintf(f, "    psk=\"%s\"\n", psk);
             else fprintf(f, "    key_mgmt=NONE\n");
             fprintf(f, "}\n");
+            fflush(f);
+            fsync(fileno(f));
             fclose(f);
         }
     }
@@ -780,10 +783,13 @@ static void handle_net_setup(int fd, const char *req, ssize_t req_len) {
     for (int i = 0; i < 2; ++i) {
         if (i == 0 && access("/tmp/usr_def_audio", W_OK) != 0) continue;
         if (i == 1 && access("/tmp/sd", W_OK) != 0) continue;
+        unlink(net_paths[i]);
         FILE *f = fopen(net_paths[i], "w");
         if (f) {
             if (is_static) fprintf(f, "CAM_IP=\"%s\"\nNETMASK=\"%s\"\nGW_IP=\"%s\"\n", cam_ip, mask, gw);
             else fprintf(f, "DHCP=1\n");
+            fflush(f);
+            fsync(fileno(f));
             fclose(f);
         }
     }
@@ -912,6 +918,74 @@ static void handle_flash_mtd7(int cfd, const char *req, ssize_t req_len) {
     pthread_mutex_unlock(&g_flash_lock);
 }
 
+static void append_file_tail(char *out, size_t cap, size_t *pos, const char *label, const char *fpath, size_t max_bytes) {
+    if (*pos + 64 >= cap) return;
+    *pos += (size_t)snprintf(out + *pos, cap - *pos, "=== %s ===\n", label);
+    FILE *f = fopen(fpath, "r");
+    if (!f) {
+        if (*pos + 32 < cap) *pos += (size_t)snprintf(out + *pos, cap - *pos, "(missing)\n\n");
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    if (sz < 0) sz = 0;
+    if ((size_t)sz > max_bytes) fseek(f, sz - (long)max_bytes, SEEK_SET);
+    else fseek(f, 0, SEEK_SET);
+    size_t room = (cap - 1 > *pos) ? (cap - 1 - *pos) : 0;
+    if (room > max_bytes) room = max_bytes;
+    size_t rd = (room > 0) ? fread(out + *pos, 1, room, f) : 0;
+    fclose(f);
+    *pos += rd;
+    if (*pos + 4 < cap) {
+        if (rd > 0 && out[*pos - 1] != '\n') out[(*pos)++] = '\n';
+        out[(*pos)++] = '\n';
+    }
+    out[*pos] = '\0';
+}
+
+static void append_cmd_out(char *out, size_t cap, size_t *pos, const char *label, const char *cmd, size_t max_bytes) {
+    if (*pos + 64 >= cap) return;
+    *pos += (size_t)snprintf(out + *pos, cap - *pos, "=== %s ===\n", label);
+    FILE *fp = popen(cmd, "r");
+    if (!fp) {
+        if (*pos + 32 < cap) *pos += (size_t)snprintf(out + *pos, cap - *pos, "(popen failed)\n\n");
+        return;
+    }
+    size_t room = (cap - 1 > *pos) ? (cap - 1 - *pos) : 0;
+    if (room > max_bytes) room = max_bytes;
+    size_t rd = (room > 0) ? fread(out + *pos, 1, room, fp) : 0;
+    pclose(fp);
+    *pos += rd;
+    if (*pos + 4 < cap) {
+        if (rd > 0 && out[*pos - 1] != '\n') out[(*pos)++] = '\n';
+        out[(*pos)++] = '\n';
+    }
+    out[*pos] = '\0';
+}
+
+static void handle_logs(int fd) {
+    size_t cap = 32768;
+    char *out = (char *)malloc(cap);
+    if (!out) {
+        send_resp(fd, "500 Err", "text/plain", "oom", 3);
+        return;
+    }
+    size_t pos = 0;
+    out[0] = '\0';
+    append_file_tail(out, cap, &pos, "openfw_rtsp.log", "/tmp/openfw_rtsp.log", 4096);
+    append_file_tail(out, cap, &pos, "openfw_mac.log", "/tmp/openfw_mac.log", 1024);
+    append_file_tail(out, cap, &pos, "openfw_dhcp.log", "/tmp/openfw_dhcp.log", 1024);
+    append_file_tail(out, cap, &pos, "softap_watchdog.log", "/tmp/softap_watchdog.log", 2048);
+    append_file_tail(out, cap, &pos, "openfw_r2.log", "/tmp/openfw_r2.log", 2048);
+    append_file_tail(out, cap, &pos, "openfw_tunnel.log", "/tmp/openfw_tunnel.log", 2048);
+    append_cmd_out(out, cap, &pos, "ps", "ps 2>&1", 4096);
+    append_cmd_out(out, cap, &pos, "lsmod", "lsmod 2>&1", 2048);
+    append_cmd_out(out, cap, &pos, "df -h", "df -h 2>&1", 2048);
+    append_cmd_out(out, cap, &pos, "free", "free 2>&1", 1024);
+    send_resp(fd, "200 OK", "text/plain; charset=utf-8", out, pos);
+    free(out);
+}
+
 static void handle_client(int cfd) {
     char req[2048];
     ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
@@ -1025,6 +1099,8 @@ static void handle_client(int cfd) {
         handle_wifi_scan(cfd);
     } else if (strcmp(path, "/api/net_config") == 0) {
         handle_net_config(cfd);
+    } else if (strcmp(path, "/api/logs") == 0) {
+        handle_logs(cfd);
     } else if (strcmp(path, "/api/net_setup") == 0 && strcmp(method, "POST") == 0) {
         handle_net_setup(cfd, req, n);
         close(cfd);

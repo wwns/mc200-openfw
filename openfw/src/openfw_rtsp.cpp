@@ -990,17 +990,27 @@ static int init_imp() {
     strcpy(g_sinfo.i2c.type, "sc2331");
     g_sinfo.i2c.addr = 0x30;
 
-    if (IMP_ISP_Open() < 0) return -1;
-    if (IMP_ISP_AddSensor(&g_sinfo) < 0) return -1;
-    if (IMP_ISP_EnableSensor() < 0) return -1;
-    if (IMP_System_Init() < 0) return -1;
-    if (IMP_ISP_EnableTuning() < 0) return -1;
+    printf("[imp] 1:ISP_Open\n");
+    if (IMP_ISP_Open() < 0) { fprintf(stderr, "[imp] IMP_ISP_Open failed\n"); return -1; }
+    printf("[imp] 2:AddSensor\n");
+    if (IMP_ISP_AddSensor(&g_sinfo) < 0) { fprintf(stderr, "[imp] IMP_ISP_AddSensor failed\n"); return -1; }
+    printf("[imp] 3:EnableSensor\n");
+    if (IMP_ISP_EnableSensor() < 0) { fprintf(stderr, "[imp] IMP_ISP_EnableSensor failed\n"); return -1; }
+    printf("[imp] 4:System_Init\n");
+    if (IMP_System_Init() < 0) { fprintf(stderr, "[imp] IMP_System_Init failed\n"); return -1; }
+    printf("[imp] 5:EnableTuning\n");
+    if (IMP_ISP_EnableTuning() < 0) { fprintf(stderr, "[imp] IMP_ISP_EnableTuning failed\n"); return -1; }
+    printf("[imp] 6:Tuning_Set\n");
+    printf("[imp] 6a:Bypass\n");
     IMP_ISP_Tuning_SetISPBypass(IMPISP_TUNING_OPS_MODE_ENABLE);
+    printf("[imp] 6b:WB\n");
     IMPISPWB wb = {ISP_CORE_WB_MODE_AUTO, 0, 0};
     IMP_ISP_Tuning_SetWB(&wb);
-    apply_isp_settings();
     g_applied_fps = g_fps;
     g_applied_bitrate = g_bitrate;
+    printf("[imp] 6c:ISP\n");
+    apply_isp_settings();
+    printf("[imp] 6d:FPS\n");
     IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
 
     IMPFSChnAttr fs;
@@ -1018,10 +1028,11 @@ static int init_imp() {
         fs.scaler.outheight = g_height;
     }
 
-    if (IMP_FrameSource_CreateChn(0, &fs) < 0) return -1;
-    if (IMP_FrameSource_SetChnAttr(0, &fs) < 0) return -1;
+    printf("[imp] 7:FS0_Enc0\n");
+    if (IMP_FrameSource_CreateChn(0, &fs) < 0) { fprintf(stderr, "[imp] FS0 CreateChn failed\n"); return -1; }
+    if (IMP_FrameSource_SetChnAttr(0, &fs) < 0) { fprintf(stderr, "[imp] FS0 SetChnAttr failed\n"); return -1; }
 
-    if (IMP_Encoder_CreateGroup(0) < 0) return -1;
+    if (IMP_Encoder_CreateGroup(0) < 0) { fprintf(stderr, "[imp] Enc CreateGroup failed\n"); return -1; }
     IMPEncoderCHNAttr enc;
     memset(&enc, 0, sizeof(enc));
     enc.encAttr.enType = PT_H264;
@@ -1041,15 +1052,16 @@ static int init_imp() {
     enc.rcAttr.attrRcMode.attrH264Cbr.adaptiveMode = false;
     enc.rcAttr.attrRcMode.attrH264Cbr.gopRelation = false;
 
-    if (IMP_Encoder_CreateChn(0, &enc) < 0) return -1;
-    if (IMP_Encoder_RegisterChn(0, 0) < 0) return -1;
+    if (IMP_Encoder_CreateChn(0, &enc) < 0) { fprintf(stderr, "[imp] Enc0 CreateChn failed\n"); return -1; }
+    if (IMP_Encoder_RegisterChn(0, 0) < 0) { fprintf(stderr, "[imp] Enc0 RegisterChn failed\n"); return -1; }
 
     IMPCell fs_cell = {DEV_ID_FS, 0, 0};
     IMPCell enc_cell = {DEV_ID_ENC, 0, 0};
-    if (IMP_System_Bind(&fs_cell, &enc_cell) < 0) return -1;
+    if (IMP_System_Bind(&fs_cell, &enc_cell) < 0) { fprintf(stderr, "[imp] Bind0 failed\n"); return -1; }
 
-    if (IMP_FrameSource_EnableChn(0) < 0) return -1;
-    if (IMP_Encoder_StartRecvPic(0) < 0) return -1;
+    if (IMP_FrameSource_EnableChn(0) < 0) { fprintf(stderr, "[imp] FS0 EnableChn failed\n"); return -1; }
+    if (IMP_Encoder_StartRecvPic(0) < 0) { fprintf(stderr, "[imp] Enc0 StartRecvPic failed\n"); return -1; }
+    printf("[imp] 8:FS1_Jpeg\n");
 
     // Channel 1: 1280x720 on-demand JPEG snapshot
     IMPFSChnAttr fs1;
@@ -1082,6 +1094,7 @@ static int init_imp() {
         }
     }
     // Channel 2: 640x360 IVS Motion Detection
+    printf("[imp] 9:IVS\n");
     IMPFSChnAttr fs2;
     memset(&fs2, 0, sizeof(fs2));
     fs2.pixFmt = PIX_FMT_NV12;
@@ -1398,7 +1411,7 @@ static void* ivs_thread_fn(void*) {
     int pan_dir = 0, tilt_dir = 0;
     int64_t pan_stop_ms = 0, tilt_stop_ms = 0;
     bool auto_siren_active = false;
-    int prev_privacy = g_privacy_mode;
+    int prev_privacy = 0;
     bool scan_active = false;
     int scan_step = 0;
     int scan_hit_cnt = 0;
@@ -1627,7 +1640,18 @@ static void* ivs_thread_fn(void*) {
     return nullptr;
 }
 
+static void crash_handler(int sig) {
+    fprintf(stderr, "[openfw_rtsp] FATAL signal=%d\n", sig);
+    _exit(128 + sig);
+}
+
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    signal(SIGSEGV, crash_handler);
+    signal(SIGABRT, crash_handler);
+    signal(SIGBUS, crash_handler);
+    signal(SIGILL, crash_handler);
     load_config("/tmp/sd/openfw.conf");
     int opt;
     while ((opt = getopt(argc, argv, "f:b:w:h:p:")) != -1) {
