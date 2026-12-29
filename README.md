@@ -14,6 +14,7 @@
 - **Stitch Pro Web UI (`openfw_web`, port `:80`)** — dark NVR console with `1x–9x` digital zoom, Day/Night + independent IR LED (`GPIO 49`), continuous Siren (`GPIO 63`), Mic/Speaker volume, world-anchored `tan(θ)` IVS motion zones (1–3 zones), proportional PTZ tracking, zone Patrol, Privacy blackout + 360° scan, and SD/R2 schedule controls.
 - **Cloudflare R2 Uploader (`openfw_r2`)** — SigV4 HTTPS uploads with `r2_prefix`, All vs Motion-only mode, schedule window, built-in SNTP clock sync, and retry backoff.
 - **Safe SPI OTA (`openfw_flash`)** — update `mtd7` (`rootfs_data`) over Wi-Fi (`POST /api/flash_mtd7`) from the Windows 11 PC app or automatically from microSD (`openfw_mtd7.squashfs`), while keeping `mtd0` (`factory_boot`) untouched for UART recovery.
+- **Rescue SoftAP Fallback (`softap_watchdog.sh` + `openfw_dhcpd`)** — if `wlan0` cannot connect within ~35s (e.g. after moving to a new location), the camera starts **`MC200-OpenFW`** (WPA2: **`openfw1234`**) at **`http://192.168.4.1`** so you can scan and switch to a new 2.4 GHz network. See [WIFI_SOFTAP_GUIDE.md](WIFI_SOFTAP_GUIDE.md).
 - **Dropbear SSH (`:22`)** — full root shell over Wi-Fi.
 
 ### 2. Windows 11 PC App (`mc200_pc_app/`)
