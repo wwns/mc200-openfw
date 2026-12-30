@@ -145,13 +145,30 @@ static int cmp_rec_desc(const void *a, const void *b) {
     return strcmp(rb->name, ra->name);
 }
 
-static void handle_rec_list(int fd) {
-    rec_entry_t items[64];
+static void unlink_pair_thumb(const char *name) {
+    size_t nlen = strlen(name);
+    if (nlen > 4 && strcmp(name + nlen - 4, ".mp4") == 0 && nlen + 16 < 160) {
+        char thumb[160];
+        snprintf(thumb, sizeof(thumb), "/tmp/sd/rec/%.*s.jpg", (int)(nlen - 4), name);
+        unlink(thumb);
+    }
+}
+
+static void handle_rec_list(int fd, const char *qs) {
+    int limit = 250, offset = 0;
+    if (qs) {
+        const char *lp = strstr(qs, "limit=");
+        if (lp) { int v = atoi(lp + 6); if (v > 0 && v <= 400) limit = v; }
+        const char *op = strstr(qs, "offset=");
+        if (op) { int v = atoi(op + 7); if (v >= 0) offset = v; }
+    }
+    rec_entry_t *items = (rec_entry_t *)calloc(512, sizeof(rec_entry_t));
+    if (!items) { send_resp(fd, "500 Err", "application/json", "[]", 2); return; }
     int cnt = 0;
     DIR *d = opendir("/tmp/sd/rec");
     if (d) {
         struct dirent *ent;
-        while ((ent = readdir(d)) != NULL && cnt < 64) {
+        while ((ent = readdir(d)) != NULL && cnt < 512) {
             if (!is_safe_rec_name(ent->d_name) || ent->d_name[0] == '.') continue;
             char full[160];
             snprintf(full, sizeof(full), "/tmp/sd/rec/%s", ent->d_name);
@@ -167,22 +184,26 @@ static void handle_rec_list(int fd) {
     }
     if (cnt > 1) qsort(items, (size_t)cnt, sizeof(rec_entry_t), cmp_rec_desc);
 
-    char *out = (char *)malloc(16384);
-    if (!out) { send_resp(fd, "500 Err", "application/json", "[]", 2); return; }
+    size_t cap = 32768;
+    char *out = (char *)malloc(cap);
+    if (!out) { free(items); send_resp(fd, "500 Err", "application/json", "[]", 2); return; }
     size_t pos = 0;
     out[pos++] = '[';
-    for (int i = 0; i < cnt && pos + 200 < 16384; ++i) {
-        if (i > 0) out[pos++] = ',';
-        pos += (size_t)snprintf(out + pos, 16384 - pos,
+    int emitted = 0;
+    for (int i = offset; i < cnt && emitted < limit && pos + 200 < cap; ++i) {
+        if (emitted > 0) out[pos++] = ',';
+        pos += (size_t)snprintf(out + pos, cap - pos,
                                 "{\"name\":\"%s\",\"size_kb\":%lu,\"mtime\":%ld}",
                                 items[i].name, items[i].size_kb, items[i].mtime);
+        emitted++;
     }
     out[pos++] = ']';
     send_resp(fd, "200 OK", "application/json", out, pos);
     free(out);
+    free(items);
 }
 
-static void handle_rec_download(int fd, const char *name) {
+static void handle_rec_download(int fd, const char *name, const char *qs, const char *req) {
     if (!is_safe_rec_name(name)) { send_resp(fd, "400 Bad Request", "text/plain", "bad name", 8); return; }
     char full[160];
     snprintf(full, sizeof(full), "/tmp/sd/rec/%s", name);
@@ -192,19 +213,72 @@ static void handle_rec_download(int fd, const char *name) {
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     if (sz < 0) { fclose(f); send_resp(fd, "500 Err", "text/plain", "err", 3); return; }
+
     size_t nlen = strlen(name);
-    const char *ctype = (nlen > 4 && strcmp(name + nlen - 4, ".mp4") == 0) ? "video/mp4" : "application/octet-stream";
-    char hdr[512];
-    int hlen = snprintf(hdr, sizeof(hdr),
+    const char *ctype = "application/octet-stream";
+    if (nlen > 4 && strcmp(name + nlen - 4, ".mp4") == 0) ctype = "video/mp4";
+    else if ((nlen > 4 && strcmp(name + nlen - 4, ".jpg") == 0) ||
+             (nlen > 5 && strcmp(name + nlen - 5, ".jpeg") == 0)) ctype = "image/jpeg";
+
+    int is_inline = (qs && strstr(qs, "inline=1") != NULL) ? 1 : 0;
+    long r_start = 0, r_end = (sz > 0) ? (sz - 1) : 0;
+    int is_range = 0;
+    if (req && sz > 0) {
+        const char *rp = strstr(req, "\r\nRange: bytes=");
+        if (!rp) rp = strstr(req, "\r\nrange: bytes=");
+        if (rp) {
+            rp += 15;
+            long s = 0, e = sz - 1;
+            if (*rp >= '0' && *rp <= '9') {
+                char *endp = NULL;
+                s = strtol(rp, &endp, 10);
+                if (endp && *endp == '-') {
+                    if (endp[1] >= '0' && endp[1] <= '9') e = strtol(endp + 1, NULL, 10);
+                    if (s >= 0 && s < sz) {
+                        if (e >= sz) e = sz - 1;
+                        if (e >= s) { r_start = s; r_end = e; is_range = 1; }
+                    }
+                }
+            }
+        }
+    }
+
+    long send_len = is_range ? (r_end - r_start + 1) : sz;
+    if (is_range) fseek(f, r_start, SEEK_SET);
+
+    char hdr[640];
+    int hlen;
+    if (is_range) {
+        hlen = snprintf(hdr, sizeof(hdr),
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: %s\r\n"
+                        "Accept-Ranges: bytes\r\n"
+                        "Content-Range: bytes %ld-%ld/%ld\r\n"
+                        "Content-Length: %ld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        ctype, r_start, r_end, sz, send_len);
+    } else if (is_inline) {
+        hlen = snprintf(hdr, sizeof(hdr),
                         "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
+                        "Accept-Ranges: bytes\r\n"
+                        "Content-Disposition: inline; filename=\"%s\"\r\n"
+                        "Content-Length: %ld\r\nCache-Control: max-age=60\r\nConnection: close\r\n\r\n",
+                        ctype, name, sz);
+    } else {
+        hlen = snprintf(hdr, sizeof(hdr),
+                        "HTTP/1.1 200 OK\r\nContent-Type: %s\r\n"
+                        "Accept-Ranges: bytes\r\n"
                         "Content-Disposition: attachment; filename=\"%s\"\r\n"
                         "Content-Length: %ld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                         ctype, name, sz);
+    }
     if (send_all(fd, hdr, (size_t)hlen) == 0) {
         char buf[16384];
-        size_t nr;
-        while ((nr = fread(buf, 1, sizeof(buf), f)) > 0) {
+        long rem = send_len;
+        while (rem > 0) {
+            size_t want = (rem > (long)sizeof(buf)) ? sizeof(buf) : (size_t)rem;
+            size_t nr = fread(buf, 1, want, f);
+            if (nr == 0) break;
             if (send_all(fd, buf, nr) < 0) break;
+            rem -= (long)nr;
         }
     }
     fclose(f);
@@ -212,6 +286,7 @@ static void handle_rec_download(int fd, const char *name) {
 
 static void handle_rec_delete(int fd, const char *qs) {
     char name[96] = {0};
+    int with_thumb = (qs && strstr(qs, "with_thumb=1") != NULL) ? 1 : 0;
     if (qs) {
         const char *p = strstr(qs, "name=");
         if (p) {
@@ -225,7 +300,59 @@ static void handle_rec_delete(int fd, const char *qs) {
     char full[160];
     snprintf(full, sizeof(full), "/tmp/sd/rec/%s", name);
     int ok = (unlink(full) == 0) ? 1 : 0;
+    if (ok && with_thumb) unlink_pair_thumb(name);
     send_resp(fd, "200 OK", "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}", ok ? 11 : 12);
+}
+
+static void handle_rec_delete_batch(int fd, const char *req, ssize_t req_len) {
+    const char *hdr_end = strstr(req, "\r\n\r\n");
+    if (!hdr_end) { send_resp(fd, "400 Bad Request", "application/json", "{\"ok\":false}", 12); return; }
+    long clen = 0;
+    const char *cl = strstr(req, "Content-Length:");
+    if (!cl) cl = strstr(req, "content-length:");
+    if (cl) clen = strtol(cl + 15, NULL, 10);
+    if (clen <= 0 || clen > 16384) { send_resp(fd, "400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"len\"}", 25); return; }
+
+    char *body = (char *)malloc((size_t)clen + 1);
+    if (!body) { send_resp(fd, "500 Err", "application/json", "{\"ok\":false}", 12); return; }
+    const char *b0 = hdr_end + 4;
+    long have = (long)(req_len - (b0 - req));
+    if (have < 0) have = 0;
+    if (have > clen) have = clen;
+    if (have > 0) memcpy(body, b0, (size_t)have);
+    while (have < clen) {
+        ssize_t r = recv(fd, body + have, (size_t)(clen - have), 0);
+        if (r <= 0) break;
+        have += (long)r;
+    }
+    body[have] = '\0';
+
+    int deleted = 0;
+    const char *p = body;
+    while ((p = strchr(p, '"')) != NULL) {
+        p++;
+        const char *q = strchr(p, '"');
+        if (!q) break;
+        size_t len = (size_t)(q - p);
+        if (len > 0 && len < 96) {
+            char name[96];
+            memcpy(name, p, len);
+            name[len] = '\0';
+            if (strcmp(name, "names") != 0 && is_safe_rec_name(name)) {
+                char full[160];
+                snprintf(full, sizeof(full), "/tmp/sd/rec/%s", name);
+                if (unlink(full) == 0) {
+                    deleted++;
+                    unlink_pair_thumb(name);
+                }
+            }
+        }
+        p = q + 1;
+    }
+    free(body);
+    char resp[64];
+    int rl = snprintf(resp, sizeof(resp), "{\"ok\":true,\"deleted\":%d}", deleted);
+    send_resp(fd, "200 OK", "application/json", resp, (size_t)rl);
 }
 
 static void handle_sd_format(int fd) {
@@ -1088,11 +1215,13 @@ static void handle_client(int cfd) {
         int ol = snprintf(out, sizeof(out), "{\"ok\":true,\"ts\":%ld,\"tz\":%d}", (long)time(NULL), tz);
         send_resp(cfd, "200 OK", "application/json", out, (size_t)ol);
     } else if (strcmp(path, "/api/rec") == 0) {
-        handle_rec_list(cfd);
+        handle_rec_list(cfd, qs);
     } else if (strncmp(path, "/rec/", 5) == 0) {
-        handle_rec_download(cfd, path + 5);
+        handle_rec_download(cfd, path + 5, qs, req);
     } else if (strcmp(path, "/api/rec_del") == 0) {
         handle_rec_delete(cfd, qs);
+    } else if (strcmp(path, "/api/rec_del_batch") == 0 && strcmp(method, "POST") == 0) {
+        handle_rec_delete_batch(cfd, req, n);
     } else if (strcmp(path, "/api/sd_format") == 0 && strcmp(method, "POST") == 0) {
         handle_sd_format(cfd);
     } else if (strcmp(path, "/api/wifi_scan") == 0) {

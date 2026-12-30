@@ -11,6 +11,7 @@ dropbear_*_host_key
 logs/
 
 # Firmware dumps, SDKs & unpacked FW (local only)
+kopie/
 CAMERA_NVMP/
 Mercusys/
 analysis/

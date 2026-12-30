@@ -46,9 +46,9 @@ static volatile bool g_reload_req = false;
 static char g_watch_loop = 0;
 static IMPSensorInfo g_sinfo;
 static int g_fps = 25;
-static int g_bitrate = 2048;
+static int g_bitrate = 3072;
 static int g_applied_fps = 25;
-static int g_applied_bitrate = 2048;
+static int g_applied_bitrate = 3072;
 static int g_width = 1920;
 static int g_height = 1080;
 static int g_port = 554;
@@ -239,6 +239,8 @@ static void apply_isp_settings() {
     IMP_ISP_Tuning_SetISPHflip(g_hflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
     IMP_ISP_Tuning_SetISPVflip(g_vflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
     IMP_ISP_Tuning_SetAntiFlickerAttr(g_antiflicker == 60 ? IMPISP_ANTIFLICKER_60HZ : IMPISP_ANTIFLICKER_50HZ);
+    IMP_ISP_Tuning_SetTemperStrength(g_effective_night ? 160 : 104);
+    IMP_ISP_Tuning_SetSinterStrength(g_effective_night ? 150 : 96);
     if (g_fps != g_applied_fps) {
         int rc_isp = IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
         IMPEncoderFrmRate efps;
@@ -253,7 +255,9 @@ static void apply_isp_settings() {
         IMPEncoderAttrRcMode rc_mode;
         memset(&rc_mode, 0, sizeof(rc_mode));
         if (IMP_Encoder_GetChnAttrRcMode(0, &rc_mode) == 0) {
-            rc_mode.attrH264Cbr.outBitRate = g_bitrate;
+            if (rc_mode.rcMode == ENC_RC_MODE_SMART) rc_mode.attrH264Smart.maxBitRate = g_bitrate;
+            else if (rc_mode.rcMode == ENC_RC_MODE_VBR) rc_mode.attrH264Vbr.maxBitRate = g_bitrate;
+            else rc_mode.attrH264Cbr.outBitRate = g_bitrate;
             int rc_br = IMP_Encoder_SetChnAttrRcMode(0, &rc_mode);
             printf("[openfw_rtsp] Live Bitrate -> %d kbps (rc=%d)\n", g_bitrate, rc_br);
             fflush(stdout);
@@ -1010,6 +1014,14 @@ static int init_imp() {
     g_applied_bitrate = g_bitrate;
     printf("[imp] 6c:ISP\n");
     apply_isp_settings();
+    IMP_ISP_Tuning_SetAeComp(128);
+    IMP_ISP_Tuning_SetMaxAgain(160);
+    IMP_ISP_Tuning_SetMaxDgain(80);
+    uint8_t defog = 128;
+    IMP_ISP_Tuning_SetDefog_Strength(&defog);
+    IMP_ISP_Tuning_SetDPC_Strength(128);
+    IMP_ISP_Tuning_SetDRC_Strength(140);
+    IMP_ISP_Tuning_SetHiLightDepress(2);
     printf("[imp] 6d:FPS\n");
     IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
 
@@ -1036,21 +1048,23 @@ static int init_imp() {
     IMPEncoderCHNAttr enc;
     memset(&enc, 0, sizeof(enc));
     enc.encAttr.enType = PT_H264;
-    enc.encAttr.profile = 1;
+    enc.encAttr.profile = 2; /* High Profile */
     enc.encAttr.picWidth = g_width;
     enc.encAttr.picHeight = g_height;
     enc.rcAttr.outFrmRate.frmRateNum = g_fps;
     enc.rcAttr.outFrmRate.frmRateDen = 1;
     enc.rcAttr.maxGop = g_fps;
-    enc.rcAttr.attrRcMode.rcMode = ENC_RC_MODE_CBR;
-    enc.rcAttr.attrRcMode.attrH264Cbr.outBitRate = g_bitrate;
-    enc.rcAttr.attrRcMode.attrH264Cbr.maxQp = 42;
-    enc.rcAttr.attrRcMode.attrH264Cbr.minQp = 16;
-    enc.rcAttr.attrRcMode.attrH264Cbr.iBiasLvl = 0;
-    enc.rcAttr.attrRcMode.attrH264Cbr.frmQPStep = 3;
-    enc.rcAttr.attrRcMode.attrH264Cbr.gopQPStep = 15;
-    enc.rcAttr.attrRcMode.attrH264Cbr.adaptiveMode = false;
-    enc.rcAttr.attrRcMode.attrH264Cbr.gopRelation = false;
+    enc.rcAttr.attrRcMode.rcMode = ENC_RC_MODE_SMART;
+    enc.rcAttr.attrRcMode.attrH264Smart.maxQp = 36;
+    enc.rcAttr.attrRcMode.attrH264Smart.minQp = 16;
+    enc.rcAttr.attrRcMode.attrH264Smart.staticTime = 2;
+    enc.rcAttr.attrRcMode.attrH264Smart.maxBitRate = g_bitrate;
+    enc.rcAttr.attrRcMode.attrH264Smart.iBiasLvl = 0;
+    enc.rcAttr.attrRcMode.attrH264Smart.changePos = 80;
+    enc.rcAttr.attrRcMode.attrH264Smart.qualityLvl = 2;
+    enc.rcAttr.attrRcMode.attrH264Smart.frmQPStep = 3;
+    enc.rcAttr.attrRcMode.attrH264Smart.gopQPStep = 15;
+    enc.rcAttr.attrRcMode.attrH264Smart.gopRelation = false;
 
     if (IMP_Encoder_CreateChn(0, &enc) < 0) { fprintf(stderr, "[imp] Enc0 CreateChn failed\n"); return -1; }
     if (IMP_Encoder_RegisterChn(0, 0) < 0) { fprintf(stderr, "[imp] Enc0 RegisterChn failed\n"); return -1; }
@@ -1063,7 +1077,7 @@ static int init_imp() {
     if (IMP_Encoder_StartRecvPic(0) < 0) { fprintf(stderr, "[imp] Enc0 StartRecvPic failed\n"); return -1; }
     printf("[imp] 8:FS1_Jpeg\n");
 
-    // Channel 1: 1280x720 on-demand JPEG snapshot
+    // Channel 1: 1920x1080 on-demand JPEG snapshot / MJPEG
     IMPFSChnAttr fs1;
     memset(&fs1, 0, sizeof(fs1));
     fs1.pixFmt = PIX_FMT_NV12;
@@ -1071,19 +1085,17 @@ static int init_imp() {
     fs1.outFrmRateDen = 1;
     fs1.nrVBs = 1;
     fs1.type = FS_PHY_CHANNEL;
-    fs1.picWidth = 1280;
-    fs1.picHeight = 720;
-    fs1.scaler.enable = 1;
-    fs1.scaler.outwidth = 1280;
-    fs1.scaler.outheight = 720;
+    fs1.picWidth = 1920;
+    fs1.picHeight = 1080;
+    fs1.scaler.enable = 0;
     if (IMP_FrameSource_CreateChn(1, &fs1) == 0 && IMP_FrameSource_SetChnAttr(1, &fs1) == 0) {
         if (IMP_Encoder_CreateGroup(1) == 0) {
             IMPEncoderCHNAttr jenc;
             memset(&jenc, 0, sizeof(jenc));
             jenc.encAttr.enType = PT_JPEG;
             jenc.encAttr.profile = 0;
-            jenc.encAttr.picWidth = 1280;
-            jenc.encAttr.picHeight = 720;
+            jenc.encAttr.picWidth = 1920;
+            jenc.encAttr.picHeight = 1080;
             if (IMP_Encoder_CreateChn(1, &jenc) == 0 && IMP_Encoder_RegisterChn(1, 1) == 0) {
                 IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
                 IMPCell enc1_cell = {DEV_ID_ENC, 1, 0};

@@ -1146,7 +1146,8 @@
             <div style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px;">
               <div class="card-header" style="padding:0 0 8px;border:0;">
                 <span class="card-title" style="font-size:12.5px;">Nagrania na microSD</span>
-                <div style="display:flex;gap:6px;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" id="btn-sd-mgr" style="padding:4px 9px;font-size:11px;">Menedżer SD</button>
                   <button type="button" class="btn" id="btn-sd-format" style="padding:4px 9px;font-size:11px;color:var(--danger);border-color:rgba(239,68,68,0.4);">Formatuj SD</button>
                   <button type="button" class="btn" id="btn-rec-refresh" style="padding:4px 9px;font-size:11px;">Odśwież listę</button>
                 </div>
@@ -1159,6 +1160,57 @@
         </section>
       </aside>
     </main>
+  </div>
+
+  <div id="sd-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:65;display:flex;align-items:center;justify-content:center;padding:12px;">
+    <div class="card" style="width:100%;max-width:980px;max-height:92vh;display:flex;flex-direction:column;gap:10px;padding:14px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-lg);overflow:hidden;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong style="font-size:14px;">Menedżer nagrań microSD</strong>
+          <span class="muted" id="sdm-free" style="font-size:11.5px;"></span>
+        </div>
+        <button type="button" class="btn" id="btn-sdm-close" style="padding:4px 10px;font-size:12px;">Zamknij</button>
+      </div>
+      <div id="sdm-toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--border);">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;">
+          <button type="button" class="btn sdm-flt active" data-flt="all" style="padding:4px 8px;font-size:11px;">Wszystkie</button>
+          <button type="button" class="btn sdm-flt" data-flt="mot" style="padding:4px 8px;font-size:11px;">Ruch (MOT)</button>
+          <button type="button" class="btn sdm-flt" data-flt="rec" style="padding:4px 8px;font-size:11px;">Ciągłe (REC)</button>
+        </div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn sdm-view" data-view="list" style="padding:4px 8px;font-size:11px;">Lista</button>
+          <button type="button" class="btn sdm-view" data-view="small" style="padding:4px 8px;font-size:11px;">Małe</button>
+          <button type="button" class="btn sdm-view active" data-view="large" style="padding:4px 8px;font-size:11px;">Duże</button>
+          <button type="button" class="btn" id="btn-sdm-refresh" style="padding:4px 8px;font-size:11px;">Odśwież</button>
+          <button type="button" class="btn" id="btn-sdm-edit" style="padding:4px 9px;font-size:11px;">Edycja</button>
+        </div>
+      </div>
+      <div id="sdm-edit-bar" hidden style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:6px;font-size:11.5px;">
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" class="btn" id="btn-sdm-all" style="padding:3px 8px;font-size:11px;">Zaznacz wszystko</button>
+          <button type="button" class="btn" id="btn-sdm-none" style="padding:3px 8px;font-size:11px;">Odznacz</button>
+          <span class="muted" id="sdm-sel-cnt">Wybrano: 0</span>
+        </div>
+        <button type="button" class="btn" id="btn-sdm-del-sel" style="padding:4px 10px;font-size:11px;color:var(--danger);border-color:rgba(239,68,68,0.45);">Usuń zaznaczone</button>
+      </div>
+      <div id="sdm-player" hidden style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="btn-sdm-back" style="padding:4px 10px;font-size:11.5px;">← Wróć do listy</button>
+          <span id="sdm-p-title" style="font-family:var(--font-mono);font-size:12px;"></span>
+          <div style="display:flex;gap:6px;">
+            <a class="btn" id="btn-sdm-p-dl" href="#" style="padding:4px 10px;font-size:11.5px;text-decoration:none;">Pobierz</a>
+            <button type="button" class="btn" id="btn-sdm-p-del" style="padding:4px 10px;font-size:11.5px;color:var(--danger);">Usuń</button>
+          </div>
+        </div>
+        <div id="sdm-p-box" style="background:#000;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;max-height:66vh;"></div>
+      </div>
+      <div id="sdm-body" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:2px;">
+        <div id="sdm-grid"></div>
+        <div style="display:flex;justify-content:center;padding:4px 0;">
+          <button type="button" class="btn" id="btn-sdm-more" hidden style="padding:5px 14px;font-size:12px;">Załaduj więcej</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="net-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.78);z-index:60;display:flex;align-items:center;justify-content:center;padding:14px;">
@@ -1680,6 +1732,320 @@
         });
       }
       document.getElementById('btn-rec-refresh').addEventListener('click', loadRecs);
+
+      // SD File Manager Modal
+      (function () {
+        const modal = document.getElementById('sd-modal');
+        const grid = document.getElementById('sdm-grid');
+        const bodyEl = document.getElementById('sdm-body');
+        const editBar = document.getElementById('sdm-edit-bar');
+        const player = document.getElementById('sdm-player');
+        const pBox = document.getElementById('sdm-p-box');
+        const moreBtn = document.getElementById('btn-sdm-more');
+        const selCntEl = document.getElementById('sdm-sel-cnt');
+        const freeEl = document.getElementById('sdm-free');
+        const editBtn = document.getElementById('btn-sdm-edit');
+
+        let allItems = [];
+        let viewMode = 'large';
+        let fltMode = 'all';
+        let editMode = false;
+        let showLimit = 30;
+        let selected = {};
+        let curPlay = null;
+
+        function fmtTs(sec) {
+          if (!sec) return '';
+          const d = new Date(sec * 1000);
+          return d.toISOString().replace('T', ' ').slice(0, 16);
+        }
+
+        function pairItems(raw) {
+          const thumbs = {};
+          raw.forEach(it => {
+            if (it.name.endsWith('.jpg') || it.name.endsWith('.jpeg')) {
+              const base = it.name.replace(/\.(jpg|jpeg)$/i, '');
+              thumbs[base] = it.name;
+            }
+          });
+          const out = [];
+          const usedThumbs = {};
+          raw.forEach(it => {
+            if (it.name.endsWith('.mp4')) {
+              const base = it.name.slice(0, -4);
+              if (thumbs[base]) usedThumbs[thumbs[base]] = true;
+              out.push({ name: it.name, size_kb: it.size_kb, mtime: it.mtime, thumb: thumbs[base] || '', isVideo: true });
+            }
+          });
+          raw.forEach(it => {
+            if ((it.name.endsWith('.jpg') || it.name.endsWith('.jpeg')) && !usedThumbs[it.name]) {
+              out.push({ name: it.name, size_kb: it.size_kb, mtime: it.mtime, thumb: it.name, isVideo: false });
+            }
+          });
+          out.sort((a, b) => (b.mtime - a.mtime) || a.name.localeCompare(b.name));
+          return out;
+        }
+
+        function filtered() {
+          if (fltMode === 'mot') return allItems.filter(x => x.name.startsWith('MOT_'));
+          if (fltMode === 'rec') return allItems.filter(x => x.name.startsWith('REC_'));
+          return allItems;
+        }
+
+        function updSel() {
+          const keys = Object.keys(selected).filter(k => selected[k]);
+          selCntEl.textContent = 'Wybrano: ' + keys.length;
+        }
+
+        function openPlayer(it) {
+          curPlay = it;
+          bodyEl.hidden = true;
+          editBar.hidden = true;
+          document.getElementById('sdm-toolbar').hidden = true;
+          player.hidden = false;
+          document.getElementById('sdm-p-title').textContent = it.name + ' (' + (it.size_kb / 1024).toFixed(1) + ' MB)';
+          document.getElementById('btn-sdm-p-dl').href = '/rec/' + encodeURIComponent(it.name);
+          pBox.innerHTML = '';
+          if (it.isVideo) {
+            const v = document.createElement('video');
+            v.controls = true;
+            v.playsInline = true;
+            v.autoplay = true;
+            v.preload = 'metadata';
+            v.style.cssText = 'width:100%;max-height:64vh;background:#000;';
+            v.src = '/rec/' + encodeURIComponent(it.name) + '?inline=1';
+            pBox.appendChild(v);
+          } else {
+            const img = document.createElement('img');
+            img.src = '/rec/' + encodeURIComponent(it.name) + '?inline=1';
+            img.style.cssText = 'max-width:100%;max-height:64vh;object-fit:contain;';
+            pBox.appendChild(img);
+          }
+        }
+
+        function closePlayer() {
+          pBox.innerHTML = '';
+          player.hidden = true;
+          bodyEl.hidden = false;
+          document.getElementById('sdm-toolbar').hidden = false;
+          editBar.hidden = !editMode;
+          curPlay = null;
+        }
+
+        function render() {
+          const list = filtered();
+          const slice = list.slice(0, showLimit);
+          grid.innerHTML = '';
+          if (!list.length) {
+            grid.style.cssText = '';
+            grid.innerHTML = '<div class="muted" style="padding:18px;text-align:center;">Brak nagrań dla wybranego filtra.</div>';
+            moreBtn.hidden = true;
+            return;
+          }
+          if (viewMode === 'list') {
+            grid.style.cssText = 'display:grid;gap:6px;';
+          } else if (viewMode === 'small') {
+            grid.style.cssText = 'display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));';
+          } else {
+            grid.style.cssText = 'display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));';
+          }
+
+          slice.forEach(it => {
+            const card = document.createElement('div');
+            const isSel = !!selected[it.name];
+            if (viewMode === 'list') {
+              card.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:var(--bg-elevated);border:1px solid ' + (isSel ? 'var(--accent)' : 'var(--border)') + ';border-radius:6px;cursor:pointer;';
+              const left = document.createElement('div');
+              left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0;';
+              if (editMode) {
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = isSel;
+                cb.style.flexShrink = '0';
+                left.appendChild(cb);
+              }
+              if (it.thumb) {
+                const th = document.createElement('img');
+                th.loading = 'lazy';
+                th.src = '/rec/' + encodeURIComponent(it.thumb) + '?inline=1';
+                th.style.cssText = 'width:48px;height:27px;object-fit:cover;border-radius:4px;background:#000;flex-shrink:0;';
+                left.appendChild(th);
+              }
+              const txt = document.createElement('div');
+              txt.style.cssText = 'min-width:0;';
+              txt.innerHTML = '<div style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div><div class="muted" style="font-size:10.5px;"></div>';
+              txt.children[0].textContent = it.name;
+              txt.children[1].textContent = (it.size_kb / 1024).toFixed(1) + ' MB • ' + fmtTs(it.mtime);
+              left.appendChild(txt);
+              const acts = document.createElement('div');
+              acts.style.cssText = 'display:flex;gap:5px;flex-shrink:0;';
+              const dl = document.createElement('a');
+              dl.href = '/rec/' + encodeURIComponent(it.name);
+              dl.textContent = 'Pobierz';
+              dl.className = 'btn';
+              dl.style.cssText = 'padding:3px 7px;font-size:10.5px;text-decoration:none;';
+              dl.addEventListener('click', e => e.stopPropagation());
+              acts.appendChild(dl);
+              card.appendChild(left);
+              card.appendChild(acts);
+            } else {
+              card.style.cssText = 'position:relative;display:flex;flex-direction:column;background:var(--bg-elevated);border:1px solid ' + (isSel ? 'var(--accent)' : 'var(--border)') + ';border-radius:8px;overflow:hidden;cursor:pointer;';
+              const media = document.createElement('div');
+              media.style.cssText = 'position:relative;aspect-ratio:16/9;background:#000;overflow:hidden;';
+              if (it.thumb) {
+                const img = document.createElement('img');
+                img.loading = 'lazy';
+                img.src = '/rec/' + encodeURIComponent(it.thumb) + '?inline=1';
+                img.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
+                media.appendChild(img);
+              }
+              const tag = document.createElement('span');
+              tag.textContent = it.name.startsWith('MOT_') ? 'MOT' : (it.name.startsWith('REC_') ? 'REC' : 'IMG');
+              tag.style.cssText = 'position:absolute;top:5px;left:5px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:rgba(0,0,0,0.72);color:#fff;';
+              media.appendChild(tag);
+              if (editMode) {
+                const cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.checked = isSel;
+                cb.style.cssText = 'position:absolute;top:5px;right:5px;width:18px;height:18px;accent-color:var(--accent);';
+                media.appendChild(cb);
+              }
+              const meta = document.createElement('div');
+              meta.style.cssText = 'padding:6px 8px;display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:11px;';
+              const left = document.createElement('div');
+              left.style.cssText = 'min-width:0;';
+              left.innerHTML = '<div style="font-family:var(--font-mono);font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div><div class="muted" style="font-size:10px;"></div>';
+              left.children[0].textContent = fmtTs(it.mtime) || it.name;
+              left.children[1].textContent = (it.size_kb / 1024).toFixed(1) + ' MB';
+              meta.appendChild(left);
+              if (viewMode === 'large') {
+                const dl = document.createElement('a');
+                dl.href = '/rec/' + encodeURIComponent(it.name);
+                dl.textContent = '⬇';
+                dl.title = 'Pobierz';
+                dl.className = 'btn';
+                dl.style.cssText = 'padding:2px 7px;font-size:11px;text-decoration:none;flex-shrink:0;';
+                dl.addEventListener('click', e => e.stopPropagation());
+                meta.appendChild(dl);
+              }
+              card.appendChild(media);
+              card.appendChild(meta);
+            }
+            card.addEventListener('click', () => {
+              if (editMode) {
+                selected[it.name] = !selected[it.name];
+                updSel();
+                render();
+              } else {
+                openPlayer(it);
+              }
+            });
+            grid.appendChild(card);
+          });
+
+          if (list.length > showLimit) {
+            moreBtn.hidden = false;
+            moreBtn.textContent = 'Załaduj więcej (' + slice.length + ' / ' + list.length + ')';
+          } else {
+            moreBtn.hidden = true;
+          }
+        }
+
+        function fetchManager() {
+          grid.innerHTML = '<div class="muted" style="padding:18px;text-align:center;">Ładowanie nagrań...</div>';
+          Promise.all([
+            fetch('/api/rec?limit=400').then(r => r.json()).catch(() => []),
+            fetch('/api/status').then(r => r.json()).catch(() => null)
+          ]).then(([raw, st]) => {
+            allItems = pairItems(Array.isArray(raw) ? raw : []);
+            if (st && typeof st.sd_free_mb === 'number') {
+              freeEl.textContent = 'Wolne: ' + (st.sd_free_mb / 1024).toFixed(1) + ' GB (' + allItems.length + ' nagrań)';
+            } else {
+              freeEl.textContent = allItems.length + ' nagrań';
+            }
+            render();
+          });
+        }
+
+        document.getElementById('btn-sd-mgr').addEventListener('click', () => {
+          modal.hidden = false;
+          closePlayer();
+          showLimit = 30;
+          selected = {};
+          updSel();
+          fetchManager();
+        });
+        document.getElementById('btn-sdm-close').addEventListener('click', () => {
+          closePlayer();
+          modal.hidden = true;
+        });
+        document.getElementById('btn-sdm-refresh').addEventListener('click', fetchManager);
+        document.getElementById('btn-sdm-back').addEventListener('click', closePlayer);
+        moreBtn.addEventListener('click', () => { showLimit += 30; render(); });
+
+        document.querySelectorAll('.sdm-flt').forEach(b => {
+          b.addEventListener('click', () => {
+            document.querySelectorAll('.sdm-flt').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            fltMode = b.getAttribute('data-flt');
+            showLimit = 30;
+            render();
+          });
+        });
+        document.querySelectorAll('.sdm-view').forEach(b => {
+          b.addEventListener('click', () => {
+            document.querySelectorAll('.sdm-view').forEach(x => x.classList.remove('active'));
+            b.classList.add('active');
+            viewMode = b.getAttribute('data-view');
+            render();
+          });
+        });
+        editBtn.addEventListener('click', () => {
+          editMode = !editMode;
+          editBtn.classList.toggle('btn-primary', editMode);
+          editBar.hidden = !editMode;
+          if (!editMode) selected = {};
+          updSel();
+          render();
+        });
+        document.getElementById('btn-sdm-all').addEventListener('click', () => {
+          filtered().slice(0, showLimit).forEach(it => { selected[it.name] = true; });
+          updSel();
+          render();
+        });
+        document.getElementById('btn-sdm-none').addEventListener('click', () => {
+          selected = {};
+          updSel();
+          render();
+        });
+        document.getElementById('btn-sdm-del-sel').addEventListener('click', () => {
+          const names = Object.keys(selected).filter(k => selected[k]);
+          if (!names.length) return;
+          if (!confirm('Usunąć zaznaczone nagrania (' + names.length + ') wraz z miniaturami?')) return;
+          fetch('/api/rec_del_batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ names: names })
+          }).then(r => r.json()).then(() => {
+            selected = {};
+            updSel();
+            fetchManager();
+            loadRecs();
+            loadSt();
+          });
+        });
+        document.getElementById('btn-sdm-p-del').addEventListener('click', () => {
+          if (!curPlay) return;
+          if (!confirm('Usunąć nagranie ' + curPlay.name + '?')) return;
+          fetch('/api/rec_del?name=' + encodeURIComponent(curPlay.name) + '&with_thumb=1')
+            .then(() => {
+              closePlayer();
+              fetchManager();
+              loadRecs();
+              loadSt();
+            });
+        });
+      })();
       document.getElementById('btn-sd-format').addEventListener('click', function () {
         if (!confirm('Sformatować kartę microSD (FAT32)? Wszystkie nagrania na karcie zostaną bezpowrotnie usunięte.')) return;
         const btn = this;

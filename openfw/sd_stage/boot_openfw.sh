@@ -78,6 +78,7 @@ if [ -f /tmp/sd/openfw_mtd7.squashfs ] && [ -x /tmp/sd/openfw_flash ]; then
 fi
 
 echo "[4/5] Ladowanie ISP, SC2331, Audio, IR-Cut i PTZ..."
+rm -f /etc/sensor /tmp/base-files/cfg
 mkdir -p /etc/sensor /tmp/base-files/cfg
 cp -f /sp_rom/etc/default_isp/sc2331-t23.bin /etc/sensor/sc2331-t23.bin
 cp -f /sp_rom/etc/default_isp/sc2331-t23.bin /tmp/base-files/cfg/sc2331-t23.bin

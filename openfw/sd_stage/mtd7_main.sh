@@ -105,6 +105,7 @@ if [ ! -f /tmp/usr_def_audio/dropbear_ed25519_host_key ]; then
 fi
 $SP/openfw/dropbearmulti dropbear -B -r /tmp/usr_def_audio/dropbear_ed25519_host_key -p 22
 
+rm -f /etc/sensor /tmp/base-files/cfg
 mkdir -p /etc/sensor /tmp/base-files/cfg
 cp -f $SP/etc/default_isp/sc2331-t23.bin /etc/sensor/sc2331-t23.bin
 cp -f $SP/etc/default_isp/sc2331-t23.bin /tmp/base-files/cfg/sc2331-t23.bin
@@ -122,7 +123,7 @@ sleep 1
 killall hotplug2 2>/dev/null
 
 $SP/openfw/openfw_ircut 0
-LD_LIBRARY_PATH=$SP/usr/lib $SP/openfw/openfw_rtsp -f 25 -b 2048 > /tmp/openfw_rtsp.log 2>&1 &
+LD_LIBRARY_PATH=$SP/usr/lib $SP/openfw/openfw_rtsp -f 25 -b 3072 > /tmp/openfw_rtsp.log 2>&1 &
 $SP/openfw/openfw_web -p 80 > /tmp/openfw_web.log 2>&1 &
 $SP/openfw/openfw_r2 > /tmp/openfw_r2.log 2>&1 &
 $SP/openfw/openfw_tunnel > /tmp/openfw_tunnel.log 2>&1 &
