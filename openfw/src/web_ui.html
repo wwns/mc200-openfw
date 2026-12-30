@@ -990,30 +990,61 @@
               </div>
             </div>
             <div class="fields-grid">
-              <div style="grid-column:1 / -1;">
-                <label class="field-label" for="patrol_cnt">Punkty patrolu PTZ (Pan,Tilt)</label>
+              <div>
+                <label class="field-label" for="patrol_cnt">Tryb patrolu PTZ</label>
                 <select id="patrol_cnt">
-                  <option value="0">Auto (90° / 178° / 265°)</option>
-                  <option value="2">2 punkty</option>
-                  <option value="3">3 punkty</option>
-                  <option value="4" selected>4 punkty</option>
+                  <option value="0" selected>Auto 360° (4 pkt: 40°..310°)</option>
+                  <option value="-1">Auto 360° (8 pkt co 40°)</option>
+                  <option value="-2">Auto Przód (3 pkt: 90°/178°/265°)</option>
+                  <option value="2">Własne: 2 punkty (Pan,Tilt)</option>
+                  <option value="3">Własne: 3 punkty (Pan,Tilt)</option>
+                  <option value="4">Własne: 4 punkty (Pan,Tilt)</option>
+                  <option value="6">Własne: 6 punktów (Pan,Tilt)</option>
+                  <option value="8">Własne: 8 punktów (Pan,Tilt)</option>
                 </select>
               </div>
-              <div style="display:flex;gap:4px;align-items:end;">
-                <div style="flex:1;"><label class="field-label" for="patrol_p1">Punkt 1</label><input type="text" id="patrol_p1" value="90,35"></div>
+              <div>
+                <label class="field-label" for="patrol_stay_sec">Postój w punkcie</label>
+                <select id="patrol_stay_sec">
+                  <option value="5">5 sek</option>
+                  <option value="10">10 sek</option>
+                  <option value="15" selected>15 sek (oryginał)</option>
+                  <option value="30">30 sek</option>
+                </select>
+              </div>
+            </div>
+            <div class="fields-grid" id="patrol-custom-box" style="margin-top:8px;">
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p1">Punkt 1 (Pan,Tilt)</label><input type="text" id="patrol_p1" value="40,35"></div>
                 <button type="button" class="btn" data-ptz-cap="patrol_p1">Z PTZ</button>
               </div>
-              <div style="display:flex;gap:4px;align-items:end;">
-                <div style="flex:1;"><label class="field-label" for="patrol_p2">Punkt 2</label><input type="text" id="patrol_p2" value="150,35"></div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p2">Punkt 2 (Pan,Tilt)</label><input type="text" id="patrol_p2" value="80,35"></div>
                 <button type="button" class="btn" data-ptz-cap="patrol_p2">Z PTZ</button>
               </div>
-              <div style="display:flex;gap:4px;align-items:end;">
-                <div style="flex:1;"><label class="field-label" for="patrol_p3">Punkt 3</label><input type="text" id="patrol_p3" value="210,35"></div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p3">Punkt 3 (Pan,Tilt)</label><input type="text" id="patrol_p3" value="120,35"></div>
                 <button type="button" class="btn" data-ptz-cap="patrol_p3">Z PTZ</button>
               </div>
-              <div style="display:flex;gap:4px;align-items:end;">
-                <div style="flex:1;"><label class="field-label" for="patrol_p4">Punkt 4</label><input type="text" id="patrol_p4" value="270,35"></div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p4">Punkt 4 (Pan,Tilt)</label><input type="text" id="patrol_p4" value="160,35"></div>
                 <button type="button" class="btn" data-ptz-cap="patrol_p4">Z PTZ</button>
+              </div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p5">Punkt 5 (Pan,Tilt)</label><input type="text" id="patrol_p5" value="200,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p5">Z PTZ</button>
+              </div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p6">Punkt 6 (Pan,Tilt)</label><input type="text" id="patrol_p6" value="240,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p6">Z PTZ</button>
+              </div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p7">Punkt 7 (Pan,Tilt)</label><input type="text" id="patrol_p7" value="280,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p7">Z PTZ</button>
+              </div>
+              <div class="ptz-pt-row" style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p8">Punkt 8 (Pan,Tilt)</label><input type="text" id="patrol_p8" value="320,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p8">Z PTZ</button>
               </div>
             </div>
             <div class="panel-footer">
@@ -1260,7 +1291,8 @@
 
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
-                    'motion_enable', 'target_track', 'patrol_enable', 'patrol_cnt', 'patrol_p1', 'patrol_p2', 'patrol_p3', 'patrol_p4',
+                    'motion_enable', 'target_track', 'patrol_enable', 'patrol_cnt', 'patrol_stay_sec',
+                    'patrol_p1', 'patrol_p2', 'patrol_p3', 'patrol_p4', 'patrol_p5', 'patrol_p6', 'patrol_p7', 'patrol_p8',
                     'privacy_mode', 'motion_sense', 'motion_siren',
                     'sd_rec_mode', 'sd_post_motion_sec', 'sd_seg_sec', 'sd_sched_enable', 'sd_sched_start', 'sd_sched_end', 'sd_sched_days',
                     'r2_mode', 'r2_sched_enable', 'r2_sched_start', 'r2_sched_end', 'r2_sched_days', 'r2_delete_after_upload',
@@ -1490,6 +1522,17 @@
       let curPan = 178, curTilt = 14;
       let activeTab = 'cam';
 
+      const patrolCntSel = document.getElementById('patrol_cnt');
+      const patrolCustomBox = document.getElementById('patrol-custom-box');
+      const patrolPtRows = document.querySelectorAll('.ptz-pt-row');
+      function updatePatrolUi() {
+        const cnt = parseInt(patrolCntSel.value, 10) || 0;
+        patrolCustomBox.hidden = (cnt < 2);
+        patrolPtRows.forEach(function (r, idx) { r.style.display = (idx < cnt) ? 'flex' : 'none'; });
+      }
+      patrolCntSel.addEventListener('change', updatePatrolUi);
+      updatePatrolUi();
+
       document.querySelectorAll('[data-ptz-cap]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           const inp = document.getElementById(this.getAttribute('data-ptz-cap'));
@@ -1531,6 +1574,7 @@
             if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
           });
           updateModeBtns(String(c.night_mode || '2'));
+          updatePatrolUi();
           privacyOn = (String(c.privacy_mode || '0') === '1');
           updatePrivacyBtn();
           const fpsEl = document.getElementById('fps');

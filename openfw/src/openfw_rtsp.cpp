@@ -80,7 +80,8 @@ static int g_patrol_enable = 0;
 static int g_mz_cnt = 1;
 static int g_mz[3][6] = {{0,0,100,100,178,14},{10,10,50,50,178,14},{50,50,90,90,178,14}};
 static int g_patrol_cnt = 0;
-static int g_patrol_pts[4][2] = {{90, 35}, {150, 35}, {210, 35}, {270, 35}};
+static int g_patrol_stay_sec = 15;
+static int g_patrol_pts[8][2] = {{40,35},{80,35},{120,35},{160,35},{200,35},{240,35},{280,35},{320,35}};
 static int g_sd_rec_enable = 1;
 static int g_sd_rec_mode = -1; // -1 = derive from sd_rec_enable; 0=OFF, 1=Continuous, 2=Motion-only
 static int g_sd_post_motion_sec = 20;
@@ -132,7 +133,8 @@ static void load_config(const char* path) {
         else if (strcmp(k, "privacy_mode") == 0) g_privacy_mode = atoi(v) ? 1 : 0;
         else if (strcmp(k, "patrol_enable") == 0) g_patrol_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "patrol_cnt") == 0) g_patrol_cnt = atoi(v);
-        else if (strncmp(k, "patrol_p", 8) == 0 && k[8] >= '1' && k[8] <= '4' && k[9] == '\0') {
+        else if (strcmp(k, "patrol_stay_sec") == 0) g_patrol_stay_sec = atoi(v);
+        else if (strncmp(k, "patrol_p", 8) == 0 && k[8] >= '1' && k[8] <= '8' && k[9] == '\0') {
             int pi = k[8] - '1';
             double pp = 178.0, pt = 35.0;
             if (sscanf(v, "%lf,%lf", &pp, &pt) >= 1) {
@@ -181,9 +183,11 @@ static void load_config(const char* path) {
         if (g_mz[z][2] <= g_mz[z][0]) g_mz[z][2] = g_mz[z][0] + 5; if (g_mz[z][2] > 100) g_mz[z][2] = 100;
         if (g_mz[z][3] <= g_mz[z][1]) g_mz[z][3] = g_mz[z][1] + 5; if (g_mz[z][3] > 100) g_mz[z][3] = 100;
     }
-    if (g_patrol_cnt < 0) g_patrol_cnt = 0;
-    if (g_patrol_cnt > 4) g_patrol_cnt = 4;
-    for (int pi = 0; pi < 4; ++pi) {
+    if (g_patrol_cnt < -2) g_patrol_cnt = -2;
+    if (g_patrol_cnt > 8) g_patrol_cnt = 8;
+    if (g_patrol_stay_sec < 3) g_patrol_stay_sec = 3;
+    if (g_patrol_stay_sec > 60) g_patrol_stay_sec = 60;
+    for (int pi = 0; pi < 8; ++pi) {
         if (g_patrol_pts[pi][0] < 10) g_patrol_pts[pi][0] = 10;
         if (g_patrol_pts[pi][0] > 330) g_patrol_pts[pi][0] = 330;
         if (g_patrol_pts[pi][1] < 0) g_patrol_pts[pi][1] = 0;
@@ -1641,15 +1645,26 @@ static void* ivs_thread_fn(void*) {
             if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
             int pan_deg = 178;
             int tilt_deg = 35;
-            int n_pts = (g_patrol_cnt >= 1 && g_patrol_cnt <= 4) ? g_patrol_cnt : 3;
+            int n_pts = 4;
+            if (g_patrol_cnt == -1) n_pts = 8;
+            else if (g_patrol_cnt == -2) n_pts = 3;
+            else if (g_patrol_cnt >= 2 && g_patrol_cnt <= 8) n_pts = g_patrol_cnt;
             if (patrol_idx >= n_pts) patrol_idx = n_pts - 1;
             if (patrol_idx < 0) patrol_idx = 0;
-            if (g_patrol_cnt >= 1) {
+            if (g_patrol_cnt >= 2) {
                 pan_deg = g_patrol_pts[patrol_idx][0];
                 tilt_deg = g_patrol_pts[patrol_idx][1];
-            } else {
+            } else if (g_patrol_cnt == -1) {
+                static const int sweep8[8] = { 30, 70, 110, 150, 190, 230, 270, 310 };
+                pan_deg = sweep8[patrol_idx];
+                tilt_deg = 35;
+            } else if (g_patrol_cnt == -2) {
                 static const int sweep3[3] = { 90, 178, 265 };
                 pan_deg = sweep3[patrol_idx];
+                tilt_deg = 35;
+            } else {
+                static const int sweep4[4] = { 40, 130, 220, 310 };
+                pan_deg = sweep4[patrol_idx];
                 tilt_deg = 35;
             }
             if (n_pts > 1) {
@@ -1661,7 +1676,7 @@ static void* ivs_thread_fn(void*) {
             ptz_abs_frac(ptz_fd, 0, pan_deg, 340, 320, 1);
             ivs_flush_frames(5);
             ignore_until_ms = now_ms() + 1200;
-            next_patrol_ms = now_ms() + 15000;
+            next_patrol_ms = now_ms() + (int64_t)g_patrol_stay_sec * 1000;
         }
 
         int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
