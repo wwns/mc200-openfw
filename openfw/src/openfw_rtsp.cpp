@@ -206,7 +206,7 @@ static void set_gpio_out(int gpio, int val) {
 
 static void apply_night_hw(int night, int ir_led, uint32_t ev_val) {
     night = night ? 1 : 0;
-    ir_led = ir_led ? 1 : 0;
+    ir_led = (ir_led && !g_privacy_mode) ? 1 : 0;
     IMP_ISP_Tuning_SetISPRunningMode(night ? IMPISP_RUNNING_MODE_NIGHT : IMPISP_RUNNING_MODE_DAY);
     int ic_fd = open("/dev/tmi8150b_ir_cut", O_WRONLY);
     if (ic_fd >= 0) {
@@ -295,6 +295,7 @@ static_assert(sizeof(StockMoveParam) == 1112, "StockMoveParam must be 1112 bytes
 
 static double g_roi_cx[36];
 static double g_roi_cy[36];
+static int g_ivs_active_rois = 0;
 
 static double proj_coord(double pct, double f, double d_deg) {
     double a = atan((pct - 50.0) / f) + d_deg * 3.14159265358979323846 / 180.0;
@@ -347,12 +348,13 @@ static void build_ivs_param_at(StockMoveParam* p, int cur_pan, int cur_tilt) {
             }
         }
     }
+    g_ivs_active_rois = idx;
     if (idx == 0) {
-        // Keep 1 dummy off-trigger or minimal ROI so IMP_IVS stays valid
+        // Keep 1 valid minimal ROI so IMP_IVS_SetParam stays healthy off-zone
         p->roiRectCnt = 1;
-        p->sense[0] = 0;
+        p->sense[0] = g_motion_sense > 0 ? g_motion_sense : 1;
         p->roiRect[0].p0.x = 0; p->roiRect[0].p0.y = 0;
-        p->roiRect[0].p1.x = 16; p->roiRect[0].p1.y = 16;
+        p->roiRect[0].p1.x = 48; p->roiRect[0].p1.y = 36;
     } else {
         p->roiRectCnt = idx;
     }
@@ -1463,10 +1465,19 @@ static void* ivs_thread_fn(void*) {
                 track_lock = false;
                 unlink("/tmp/openfw_siren_on");
                 auto_siren_active = false;
+                set_gpio_out(42, 0);
+                set_gpio_out(43, 0);
+                set_gpio_out(49, 0);
+                g_effective_ir_led = 0;
                 ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
                 ptz_abs_frac(ptz_fd, 1, 0, 70, 440, 1);
             } else {
                 unlink("/tmp/openfw_privacy");
+                set_gpio_out(42, 1);
+                set_gpio_out(43, 0);
+                int want_ir = compute_ir_led(g_effective_night);
+                set_gpio_out(49, want_ir);
+                g_effective_ir_led = want_ir;
                 ptz_abs_frac(ptz_fd, 1, 35, 70, 440, 1);
                 ivs_flush_frames(5);
                 scan_active = true;
@@ -1496,14 +1507,14 @@ static void* ivs_thread_fn(void*) {
                     ptz_abs_frac(ptz_fd, 0, scan_angles[scan_step], 340, 440, 1);
                     ivs_flush_frames(5);
                     scan_hit_cnt = 0;
-                    ignore_until_ms = now_ms() + ((scan_step == 0) ? 3500 : 1800);
-                    scan_step_end_ms = ignore_until_ms + 1000;
+                    ignore_until_ms = now_ms() + 1200;
+                    scan_step_end_ms = now_ms() + 800;
                 } else {
                     scan_active = false;
                     ptz_abs_frac(ptz_fd, 1, 35, 70, 440, 1);
                     ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
                     ivs_flush_frames(5);
-                    ignore_until_ms = now_ms() + 800;
+                    ignore_until_ms = now_ms() + 1200;
                     patrol_active = (g_patrol_enable != 0);
                     patrol_idx = 0;
                     next_patrol_ms = now_ms() + 1500;
@@ -1528,17 +1539,11 @@ static void* ivs_thread_fn(void*) {
             usleep(250000);
             continue;
         }
-        if (IMP_IVS_PollingResult(0, 150) != 0) {
-            int64_t tms = now_ms();
-            if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
-            if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
-            continue;
-        }
+        time_t now = time(nullptr);
+        int64_t tms = now_ms();
         IMP_IVS_MoveOutput* out = nullptr;
-        if (IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
-            time_t now = time(nullptr);
-            int64_t tms = now_ms();
-            int roi_cnt = g_mz_cnt * 12;
+        if (IMP_IVS_PollingResult(0, 150) == 0 && IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
+            int roi_cnt = g_ivs_active_rois;
             if (roi_cnt > 36) roi_cnt = 36;
             int hits = 0;
             double sum_x = 0.0, sum_y = 0.0;
@@ -1553,15 +1558,8 @@ static void* ivs_thread_fn(void*) {
             }
             IMP_IVS_ReleaseResult(0, (void*)out);
 
-            if (hits >= 2 && scan_active) {
-                scan_hit_cnt++;
-                if (scan_hit_cnt < 3) {
-                    hits = 0; // require 3 consecutive multi-ROI still-frame hits before locking
-                } else {
-                    scan_active = false;
-                    track_lock = true;
-                }
-            } else if (scan_active) {
+            // Always complete full 360 scan on privacy exit without aborting on self-motion
+            if (scan_active) {
                 scan_hit_cnt = 0;
                 hits = 0;
             }
@@ -1615,38 +1613,55 @@ static void* ivs_thread_fn(void*) {
                     }
                 }
             }
-            if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
-            if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
-
-            if (!scan_active && (patrol_active || g_patrol_enable) && pan_dir == 0 && tilt_dir == 0 &&
-                (now - last_motion_ts) >= 4 && tms >= next_patrol_ms) {
-                if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
-                int pan_deg = 178;
-                if (g_mz_cnt == 1 && g_mz[0][0] <= 10 && g_mz[0][2] >= 90) {
-                    static const int sweep3[3] = { 90, 178, 265 };
-                    pan_deg = sweep3[patrol_idx % 3];
-                    patrol_idx = (patrol_idx + 1) % 3;
-                } else {
-                    int zi = patrol_idx % g_mz_cnt;
-                    int zcx = (g_mz[zi][0] + g_mz[zi][2]) / 2; // 0..100
-                    pan_deg = g_mz[zi][4] + (int)(atan((50.0 - zcx) / 70.0) * 180.0 / 3.14159265358979323846);
-                    if (pan_deg < 10) pan_deg = 10;
-                    if (pan_deg > 330) pan_deg = 330;
-                    patrol_idx = (patrol_idx + 1) % g_mz_cnt;
-                }
-                ptz_abs_frac(ptz_fd, 0, pan_deg, 340, 320, 1);
-                ignore_until_ms = now_ms() + 350;
-                next_patrol_ms = now_ms() + 4500;
-            }
-
-            int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
-            if (!active && auto_siren_active) {
-                unlink("/tmp/openfw_siren_on");
-                auto_siren_active = false;
-            }
-            FILE* mf = fopen("/tmp/openfw_motion_state", "w");
-            if (mf) { fprintf(mf, "motion=%d count=%u last_ts=%ld\n", active, motion_count, (long)last_motion_ts); fclose(mf); }
         }
+        if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
+        if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
+
+        if (!scan_active && (patrol_active || g_patrol_enable) && pan_dir == 0 && tilt_dir == 0 &&
+            (now - last_motion_ts) >= 4 && tms >= next_patrol_ms) {
+            if (ptz_fd < 0) ptz_fd = open("/dev/tmi8150b", O_RDWR);
+            int pan_deg = 178;
+            int tilt_deg = 35;
+            if (g_mz_cnt == 1 && g_mz[0][0] <= 10 && g_mz[0][2] >= 90) {
+                static const int sweep3[3] = { 90, 178, 265 };
+                pan_deg = sweep3[patrol_idx % 3];
+                tilt_deg = g_mz[0][5];
+                if (tilt_deg < 0) tilt_deg = 0;
+                if (tilt_deg > 70) tilt_deg = 70;
+                patrol_idx = (patrol_idx + 1) % 3;
+            } else {
+                int zi = patrol_idx % g_mz_cnt;
+                int zcx = (g_mz[zi][0] + g_mz[zi][2]) / 2; // 0..100
+                int zcy = (g_mz[zi][1] + g_mz[zi][3]) / 2; // 0..100
+                pan_deg = g_mz[zi][4] + (int)(atan((50.0 - zcx) / 70.0) * 180.0 / 3.14159265358979323846);
+                tilt_deg = g_mz[zi][5] + (int)(atan((50.0 - zcy) / 124.4) * 180.0 / 3.14159265358979323846);
+                if (pan_deg < 10) pan_deg = 10;
+                if (pan_deg > 330) pan_deg = 330;
+                if (tilt_deg < 0) tilt_deg = 0;
+                if (tilt_deg > 70) tilt_deg = 70;
+                patrol_idx = (patrol_idx + 1) % g_mz_cnt;
+            }
+            ptz_abs_frac(ptz_fd, 1, tilt_deg, 70, 320, 1);
+            ptz_abs_frac(ptz_fd, 0, pan_deg, 340, 320, 1);
+            int new_pan = pan_deg, new_tilt = tilt_deg;
+            ptz_get_deg(ptz_fd, &new_pan, &new_tilt);
+            last_ivs_pan = new_pan;
+            last_ivs_tilt = new_tilt;
+            StockMoveParam mparam;
+            build_ivs_param_at(&mparam, new_pan, new_tilt);
+            IMP_IVS_SetParam(0, &mparam);
+            ivs_flush_frames(5);
+            ignore_until_ms = now_ms() + 1200;
+            next_patrol_ms = now_ms() + 4500;
+        }
+
+        int active = (last_motion_ts > 0 && (now - last_motion_ts) <= 3) ? 1 : 0;
+        if (!active && auto_siren_active) {
+            unlink("/tmp/openfw_siren_on");
+            auto_siren_active = false;
+        }
+        FILE* mf = fopen("/tmp/openfw_motion_state", "w");
+        if (mf) { fprintf(mf, "motion=%d count=%u last_ts=%ld\n", active, motion_count, (long)last_motion_ts); fclose(mf); }
     }
     if (pan_dir != 0) ptz_stop(ptz_fd, 0);
     if (tilt_dir != 0) ptz_stop(ptz_fd, 1);

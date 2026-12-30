@@ -1410,6 +1410,7 @@
           liveDot.classList.toggle('off', !previewOn);
           if (previewOn && !camImg.getAttribute('src')) startStream();
         }
+        updateZoneBox(false);
       }
       btnPrivacy.addEventListener('click', function () {
         privacyOn = !privacyOn;
@@ -1512,7 +1513,7 @@
           b.style.width = Math.max(0, cx2 - cx1) + '%';
           b.style.height = Math.max(0, cy2 - cy1) + '%';
           b.style.borderStyle = (i === zi) ? 'solid' : 'dashed';
-          b.hidden = !(activeTab === 'ivs' && showZoneChk.checked && i < cnt && !off);
+          b.hidden = !(!privacyOn && activeTab === 'ivs' && showZoneChk.checked && i < cnt && !off);
         }
       }
 
