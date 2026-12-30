@@ -1407,9 +1407,11 @@
         return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' +
                p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
       }
+      let sirenOn = false, privacyOn = false;
       function startStream() {
         stopStream();
-        if (!previewOn) return;
+        if (!previewOn || privacyOn) return;
+        camImg.hidden = false;
         hudTimestamp.textContent = fmtLocalNow();
         if (!window.ReadableStream || !window.fetch) {
           camImg.src = '/stream.mjpg?t=' + Date.now();
@@ -1458,8 +1460,10 @@
         });
       }
       function snap() {
+        if (privacyOn) return;
         if (previewOn) startStream();
         else {
+          camImg.hidden = false;
           camImg.src = '/snap.jpg?t=' + Date.now();
           hudTimestamp.textContent = fmtLocalNow();
         }
@@ -1469,10 +1473,10 @@
         previewOn = !previewOn;
         this.textContent = previewOn ? 'Podgląd: ON' : 'Podgląd: OFF';
         this.classList.toggle('active-success', previewOn);
-        liveDot.classList.toggle('off', !previewOn);
-        pausedBanner.hidden = previewOn;
-        if (previewOn) startStream();
-        else { stopStream(); camImg.src = ''; }
+        liveDot.classList.toggle('off', !previewOn || privacyOn);
+        pausedBanner.hidden = previewOn && !privacyOn;
+        if (previewOn && !privacyOn) startStream();
+        else { stopStream(); camImg.removeAttribute('src'); camImg.hidden = true; }
       });
       startStream();
       setInterval(function () {
@@ -1499,13 +1503,14 @@
       });
 
       // Siren & Privacy Toggle
-      let sirenOn = false, privacyOn = false;
       const btnPrivacy = document.getElementById('btn-privacy');
       function updatePrivacyBtn() {
         btnPrivacy.textContent = privacyOn ? 'Prywatność: ON' : 'Prywatność: OFF';
         btnPrivacy.classList.toggle('siren-on', privacyOn);
         if (privacyOn) {
-          camImg.src = '';
+          stopStream();
+          camImg.removeAttribute('src');
+          camImg.hidden = true;
           liveDot.classList.add('off');
           pausedBanner.querySelector('.paused-pill').textContent = 'Tryb Prywatny (ON) — brak obrazu';
           pausedBanner.hidden = false;
@@ -1513,7 +1518,8 @@
           pausedBanner.querySelector('.paused-pill').textContent = 'Podgląd wstrzymany (OFF)';
           pausedBanner.hidden = previewOn;
           liveDot.classList.toggle('off', !previewOn);
-          if (previewOn && !camImg.getAttribute('src')) startStream();
+          if (previewOn) { camImg.hidden = false; if (!camImg.getAttribute('src')) startStream(); }
+          else { camImg.hidden = true; }
         }
       }
       btnPrivacy.addEventListener('click', function () {
