@@ -885,7 +885,7 @@ static void* jpeg_thread_fn(void*) {
             fflush(stdout);
         }
 
-        if (++auto_tick >= 100) { // every ~2s
+        if (++auto_tick >= 50) { // every ~1s
             auto_tick = 0;
             IMPISPEVAttr ev;
             memset(&ev, 0, sizeof(ev));
@@ -920,10 +920,10 @@ static void* jpeg_thread_fn(void*) {
                         if (allow_day) want_night = 0;
                     }
 
-                    if (want_night != g_effective_night && (now_sw - last_night_switch) >= 10) {
+                    if (want_night != g_effective_night && (now_sw - last_night_switch) >= 5) {
                         if (pending_night == want_night) debounce_cnt++;
                         else { pending_night = want_night; debounce_cnt = 1; }
-                        if (debounce_cnt >= 3) { // ~6s stable + 10s cooldown
+                        if (debounce_cnt >= 3) { // ~3s stable + 5s cooldown
                             printf("[openfw_rtsp] Auto Day/Night -> %s (ev=%u gb=%.3f gr=%.3f nat=%.3f)\n",
                                    want_night ? "NIGHT" : "DAY", ev.ev, last_gb, last_gr, last_nat);
                             fflush(stdout);
