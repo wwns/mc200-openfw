@@ -1391,6 +1391,7 @@
         fetch('/stream.mjpg?t=' + Date.now(), { signal: ac.signal, cache: 'no-store' }).then(function (r) {
           if (!r.ok || !r.body) throw new Error('http');
           const reader = r.body.getReader();
+          const td = new TextDecoder('ascii');
           let buf = new Uint8Array(0);
           function pump() {
             return reader.read().then(function (res) {
@@ -1400,20 +1401,24 @@
               nb.set(buf, 0); nb.set(chunk, buf.length);
               buf = nb;
               while (true) {
-                let soi = -1;
-                for (let i = 0; i + 1 < buf.length; ++i) {
-                  if (buf[i] === 0xff && buf[i + 1] === 0xd8) { soi = i; break; }
+                let hdrEnd = -1;
+                for (let i = 0; i + 3 < buf.length; ++i) {
+                  if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) { hdrEnd = i; break; }
                 }
-                if (soi < 0) { if (buf.length > 65536) buf = new Uint8Array(0); break; }
-                if (soi > 0) buf = buf.slice(soi);
-                let eoi = -1;
-                for (let i = 2; i + 1 < buf.length; ++i) {
-                  if (buf[i] === 0xff && buf[i + 1] === 0xd9) { eoi = i + 2; break; }
+                if (hdrEnd < 0) { if (buf.length > 8192) buf = new Uint8Array(0); break; }
+                const hdrTxt = td.decode(buf.subarray(0, hdrEnd));
+                const m = hdrTxt.match(/Content-Length:\s*(\d+)/i);
+                if (!m) { buf = buf.slice(hdrEnd + 4); continue; }
+                const clen = parseInt(m[1], 10);
+                if (!(clen > 0 && clen <= 2097152)) { buf = buf.slice(hdrEnd + 4); continue; }
+                const need = hdrEnd + 4 + clen;
+                if (buf.length < need) break;
+                const frame = buf.slice(hdrEnd + 4, need);
+                buf = buf.slice(need);
+                if (frame.length > 4 && frame[0] === 0xff && frame[1] === 0xd8 &&
+                    frame[frame.length - 2] === 0xff && frame[frame.length - 1] === 0xd9) {
+                  showJpegBytes(frame);
                 }
-                if (eoi < 0) { if (buf.length > 1048576) buf = new Uint8Array(0); break; }
-                const frame = buf.slice(0, eoi);
-                buf = buf.slice(eoi);
-                showJpegBytes(frame);
               }
               return pump();
             });
