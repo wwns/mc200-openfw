@@ -893,8 +893,22 @@ static void* jpeg_thread_fn(void*) {
                 last_ev = ev.ev;
                 if (g_night_mode == 2 && !g_privacy_mode) {
                     int want_night = g_effective_night;
-                    if (!g_effective_night && ev.ev >= g_night_ev_on) want_night = 1;
-                    else if (g_effective_night && ev.ev <= g_night_ev_off) want_night = 0;
+                    if (!g_effective_night && ev.ev >= g_night_ev_on) {
+                        want_night = 1;
+                    } else if (g_effective_night && ev.ev <= g_night_ev_off) {
+                        bool allow_day = true;
+                        if (g_effective_ir_led) {
+                            IMPISPWB wb;
+                            memset(&wb, 0, sizeof(wb));
+                            if (IMP_ISP_Tuning_GetWB_GOL_Statis(&wb) == 0 && (wb.rgain > 0 || wb.bgain > 0)) {
+                                double r = wb.rgain / 256.0;
+                                double b = wb.bgain / 256.0;
+                                double nat = ((b - 0.989534) * 0.429411 + (r - 0.974310) * 0.152643) / 0.207706;
+                                if (nat < 0.08) allow_day = false;
+                            }
+                        }
+                        if (allow_day) want_night = 0;
+                    }
 
                     time_t now_sw = time(nullptr);
                     if (want_night != g_effective_night && (now_sw - last_night_switch) >= 20) {
