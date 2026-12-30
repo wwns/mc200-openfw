@@ -1080,7 +1080,7 @@ static int init_imp() {
     IMPFSChnAttr fs1;
     memset(&fs1, 0, sizeof(fs1));
     fs1.pixFmt = PIX_FMT_NV12;
-    fs1.outFrmRateNum = g_fps;
+    fs1.outFrmRateNum = 10;
     fs1.outFrmRateDen = 1;
     fs1.nrVBs = 1;
     fs1.type = FS_PHY_CHANNEL;
@@ -1095,8 +1095,8 @@ static int init_imp() {
             memset(&jenc, 0, sizeof(jenc));
             jenc.encAttr.enType = PT_JPEG;
             jenc.encAttr.profile = 0;
-            jenc.encAttr.picWidth = 1280;
-            jenc.encAttr.picHeight = 720;
+            jenc.encAttr.picWidth = fs1.picWidth;
+            jenc.encAttr.picHeight = fs1.picHeight;
             if (IMP_Encoder_CreateChn(1, &jenc) == 0 && IMP_Encoder_RegisterChn(1, 1) == 0) {
                 IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
                 IMPCell enc1_cell = {DEV_ID_ENC, 1, 0};

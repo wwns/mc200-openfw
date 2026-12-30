@@ -462,6 +462,8 @@ static void handle_stream_mjpg(int fd) {
         send_resp(fd, "403 Forbidden", "text/plain", "privacy", 7);
         return;
     }
+    struct timeval tv = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     static const char hdr[] =
         "HTTP/1.1 200 OK\r\n"
         "Content-Type: multipart/x-mixed-replace; boundary=frame\r\n"
@@ -504,6 +506,7 @@ static void handle_stream_mjpg(int fd) {
                         free(buf);
                         last_sec = st.st_mtim.tv_sec;
                         last_nsec = st.st_mtim.tv_nsec;
+                        usleep(120000);
                         continue;
                     }
                 }

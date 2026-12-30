@@ -1441,6 +1441,7 @@
       // PTZ Pad
       const ptzReadout = document.getElementById('ptz-readout');
       const ptzLast = document.getElementById('ptz-last-action');
+      let ptzTimer1 = null, ptzTimer2 = null;
       document.querySelectorAll('[data-ptz]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           const dir = this.getAttribute('data-ptz');
@@ -1451,7 +1452,12 @@
           else if (dir === 'Dół') pReq = fetch('/api/ptz?motor=1&dir=-1');
           else if (dir === 'Lewo') pReq = fetch('/api/ptz?motor=0&dir=1');
           else if (dir === 'Prawo') pReq = fetch('/api/ptz?motor=0&dir=-1');
-          if (pReq) pReq.then(() => { [180, 380, 600, 850, 1150, 1500].forEach(t => setTimeout(loadSt, t)); });
+          if (pReq) pReq.then(() => {
+            if (ptzTimer1) clearTimeout(ptzTimer1);
+            if (ptzTimer2) clearTimeout(ptzTimer2);
+            ptzTimer1 = setTimeout(loadSt, 350);
+            ptzTimer2 = setTimeout(loadSt, 1000);
+          });
         });
       });
 
@@ -1649,7 +1655,10 @@
         });
       }
 
+      let stBusy = false;
       function loadSt() {
+        if (stBusy) return;
+        stBusy = true;
         fetch('/api/status').then(r => r.json()).then(j => {
           document.getElementById('uptime-val').textContent = j.uptime + 's';
           document.getElementById('ram-val').textContent = j.mem_free_kb + '/' + j.mem_total_kb + ' KB';
@@ -1683,7 +1692,7 @@
             const tzMin = -new Date().getTimezoneOffset();
             fetch('/api/time?ts=' + nowSec + '&tz=' + tzMin).catch(function () {});
           }
-        });
+        }).catch(function () {}).finally(function () { stBusy = false; });
       }
 
       function loadRecs() {
