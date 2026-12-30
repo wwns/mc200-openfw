@@ -813,9 +813,8 @@
 
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
             <img id="cam" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
-            <div id="zone-box-1" hidden style="position:absolute;border:2px dashed #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;color:#38bdf8;font-size:11px;font-weight:700;padding:2px 5px;transition:left 0.14s linear,top 0.14s linear,width 0.14s linear,height 0.14s linear;">1</div>
-            <div id="zone-box-2" hidden style="position:absolute;border:2px dashed #f59e0b;background:rgba(245,158,11,0.14);pointer-events:none;z-index:10;color:#f59e0b;font-size:11px;font-weight:700;padding:2px 5px;transition:left 0.14s linear,top 0.14s linear,width 0.14s linear,height 0.14s linear;">2</div>
-            <div id="zone-box-3" hidden style="position:absolute;border:2px dashed #10b981;background:rgba(16,185,129,0.14);pointer-events:none;z-index:10;color:#10b981;font-size:11px;font-weight:700;padding:2px 5px;transition:left 0.14s linear,top 0.14s linear,width 0.14s linear,height 0.14s linear;">3</div>
+            <div id="zone-box-1" hidden style="position:absolute;border:2px solid #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;color:#38bdf8;font-size:11px;font-weight:700;padding:2px 5px;">Strefa ruchu</div>
+            <div id="zone-box-2" hidden style="position:absolute;border:2px dashed #ef4444;background:rgba(0,0,0,0.45);pointer-events:none;z-index:11;color:#fca5a5;font-size:11px;font-weight:700;padding:2px 5px;">Block Zone</div>
           </div>
 
           <div class="paused-banner" id="paused-banner" hidden>
@@ -983,9 +982,10 @@
             <div class="toggles-row">
               <label class="toggle-chip"><span>Detekcja ruchu</span><input type="checkbox" id="motion_enable"></label>
               <label class="toggle-chip"><span>Śledzenie celu (PTZ)</span><input type="checkbox" id="target_track"></label>
-              <label class="toggle-chip"><span>Patrol stref</span><input type="checkbox" id="patrol_enable"></label>
+              <label class="toggle-chip"><span>Patrol PTZ</span><input type="checkbox" id="patrol_enable"></label>
               <label class="toggle-chip"><span>Syrena przy ruchu</span><input type="checkbox" id="motion_siren"></label>
-              <label class="toggle-chip"><span>Pokaż strefę</span><input type="checkbox" id="show_zone" checked></label>
+              <label class="toggle-chip"><span>Pokaż strefy</span><input type="checkbox" id="show_zone" checked></label>
+              <label class="toggle-chip"><span>Zasłonięcie (Block Zone)</span><input type="checkbox" id="block_enable"></label>
             </div>
             <div class="sliders-grid">
               <div class="control-row" style="grid-column:1 / -1;">
@@ -994,37 +994,69 @@
               </div>
             </div>
             <div class="fields-grid">
-              <div>
-                <label class="field-label" for="motion_zone_cnt">Liczba stref</label>
-                <select id="motion_zone_cnt">
-                  <option value="1" selected>1 strefa</option>
-                  <option value="2">2 strefy</option>
-                  <option value="3">3 strefy</option>
+              <div style="grid-column:1 / -1;">
+                <label class="field-label" for="draw_target">Rysuj myszką na podglądzie</label>
+                <select id="draw_target">
+                  <option value="motion" selected>Strefa detekcji ruchu (niebieska)</option>
+                  <option value="block">Strefa zasłonięcia — Block Zone (czarna)</option>
                 </select>
               </div>
               <div>
-                <label class="field-label" for="active_zone">Edytuj / rysuj</label>
-                <select id="active_zone">
-                  <option value="0" selected>Strefa 1 (niebieska)</option>
-                  <option value="1">Strefa 2 (pomarańcz.)</option>
-                  <option value="2">Strefa 3 (zielona)</option>
-                </select>
-              </div>
-              <div>
-                <label class="field-label" for="mz_x1">Strefa X1 (%)</label>
+                <label class="field-label" for="mz_x1">Ruch X1 (%)</label>
                 <input type="number" id="mz_x1" value="0" min="0" max="95">
               </div>
               <div>
-                <label class="field-label" for="mz_y1">Strefa Y1 (%)</label>
+                <label class="field-label" for="mz_y1">Ruch Y1 (%)</label>
                 <input type="number" id="mz_y1" value="0" min="0" max="95">
               </div>
               <div>
-                <label class="field-label" for="mz_x2">Strefa X2 (%)</label>
+                <label class="field-label" for="mz_x2">Ruch X2 (%)</label>
                 <input type="number" id="mz_x2" value="100" min="5" max="100">
               </div>
               <div>
-                <label class="field-label" for="mz_y2">Strefa Y2 (%)</label>
+                <label class="field-label" for="mz_y2">Ruch Y2 (%)</label>
                 <input type="number" id="mz_y2" value="100" min="5" max="100">
+              </div>
+              <div>
+                <label class="field-label" for="bz_x1">Block X1 (%)</label>
+                <input type="number" id="bz_x1" value="10" min="0" max="95">
+              </div>
+              <div>
+                <label class="field-label" for="bz_y1">Block Y1 (%)</label>
+                <input type="number" id="bz_y1" value="10" min="0" max="95">
+              </div>
+              <div>
+                <label class="field-label" for="bz_x2">Block X2 (%)</label>
+                <input type="number" id="bz_x2" value="40" min="5" max="100">
+              </div>
+              <div>
+                <label class="field-label" for="bz_y2">Block Y2 (%)</label>
+                <input type="number" id="bz_y2" value="40" min="5" max="100">
+              </div>
+              <div style="grid-column:1 / -1;">
+                <label class="field-label" for="patrol_cnt">Punkty patrolu PTZ (Pan,Tilt)</label>
+                <select id="patrol_cnt">
+                  <option value="0">Auto (90° / 178° / 265°)</option>
+                  <option value="2">2 punkty</option>
+                  <option value="3">3 punkty</option>
+                  <option value="4" selected>4 punkty</option>
+                </select>
+              </div>
+              <div style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p1">Punkt 1</label><input type="text" id="patrol_p1" value="90,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p1">Z PTZ</button>
+              </div>
+              <div style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p2">Punkt 2</label><input type="text" id="patrol_p2" value="150,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p2">Z PTZ</button>
+              </div>
+              <div style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p3">Punkt 3</label><input type="text" id="patrol_p3" value="210,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p3">Z PTZ</button>
+              </div>
+              <div style="display:flex;gap:4px;align-items:end;">
+                <div style="flex:1;"><label class="field-label" for="patrol_p4">Punkt 4</label><input type="text" id="patrol_p4" value="270,35"></div>
+                <button type="button" class="btn" data-ptz-cap="patrol_p4">Z PTZ</button>
               </div>
             </div>
             <div class="panel-footer">
@@ -1272,7 +1304,8 @@
 
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
-                    'motion_enable', 'target_track', 'patrol_enable', 'privacy_mode', 'motion_sense', 'motion_siren', 'motion_zone_cnt',
+                    'motion_enable', 'target_track', 'patrol_enable', 'patrol_cnt', 'patrol_p1', 'patrol_p2', 'patrol_p3', 'patrol_p4',
+                    'privacy_mode', 'motion_sense', 'motion_siren', 'block_enable',
                     'sd_rec_mode', 'sd_post_motion_sec', 'sd_seg_sec', 'sd_sched_enable', 'sd_sched_start', 'sd_sched_end', 'sd_sched_days',
                     'r2_mode', 'r2_sched_enable', 'r2_sched_start', 'r2_sched_end', 'r2_sched_days', 'r2_delete_after_upload',
                     'r2_prefix', 'r2_endpoint', 'r2_bucket', 'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec',
@@ -1322,13 +1355,11 @@
           const x1 = Math.min(zx0, p.x), y1 = Math.min(zy0, p.y);
           const x2 = Math.max(x1 + 5, Math.min(100, Math.max(zx0, p.x)));
           const y2 = Math.max(y1 + 5, Math.min(100, Math.max(zy0, p.y)));
-          const zi = parseInt(activeZoneSel.value, 10) || 0;
-          zones[zi][4] = curPan;
-          zones[zi][5] = curTilt;
-          document.getElementById('mz_x1').value = x1;
-          document.getElementById('mz_y1').value = y1;
-          document.getElementById('mz_x2').value = x2;
-          document.getElementById('mz_y2').value = y2;
+          const pfx = (drawTargetSel.value === 'block') ? 'bz_' : 'mz_';
+          document.getElementById(pfx + 'x1').value = x1;
+          document.getElementById(pfx + 'y1').value = y1;
+          document.getElementById(pfx + 'x2').value = x2;
+          document.getElementById(pfx + 'y2').value = y2;
           updateZoneBox(true);
           return;
         }
@@ -1525,79 +1556,70 @@
         });
       });
 
-      // Tabs & Multi-Zone overlay (1..3)
+      // Tabs & Static 2D Zone + Block Zone overlay
       const tabBtns = document.querySelectorAll('.tab-btn');
       const panelCam = document.getElementById('panel-cam');
       const panelIvs = document.getElementById('panel-ivs');
       const panelR2 = document.getElementById('panel-r2');
-      const zoneBoxes = [
-        document.getElementById('zone-box-1'),
-        document.getElementById('zone-box-2'),
-        document.getElementById('zone-box-3')
-      ];
+      const motionBox = document.getElementById('zone-box-1');
+      const blockBox = document.getElementById('zone-box-2');
       const showZoneChk = document.getElementById('show_zone');
-      const zoneCntSel = document.getElementById('motion_zone_cnt');
-      const activeZoneSel = document.getElementById('active_zone');
-      let zones = [[0, 0, 100, 100, 178, 14], [10, 10, 50, 50, 178, 14], [50, 50, 90, 90, 178, 14]];
+      const blockEnChk = document.getElementById('block_enable');
+      const drawTargetSel = document.getElementById('draw_target');
+      let motionZone = [0, 0, 100, 100];
+      let blockZone = [10, 10, 40, 40];
       let curPan = 178, curTilt = 14;
       let activeTab = 'cam';
 
       function syncInputsFromZone() {
-        const zi = parseInt(activeZoneSel.value, 10) || 0;
-        document.getElementById('mz_x1').value = zones[zi][0];
-        document.getElementById('mz_y1').value = zones[zi][1];
-        document.getElementById('mz_x2').value = zones[zi][2];
-        document.getElementById('mz_y2').value = zones[zi][3];
+        document.getElementById('mz_x1').value = motionZone[0];
+        document.getElementById('mz_y1').value = motionZone[1];
+        document.getElementById('mz_x2').value = motionZone[2];
+        document.getElementById('mz_y2').value = motionZone[3];
+        document.getElementById('bz_x1').value = blockZone[0];
+        document.getElementById('bz_y1').value = blockZone[1];
+        document.getElementById('bz_x2').value = blockZone[2];
+        document.getElementById('bz_y2').value = blockZone[3];
+      }
+
+      function readRect(pfx, def) {
+        const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById(pfx + 'x1').value, 10) || 0));
+        const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById(pfx + 'y1').value, 10) || 0));
+        const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById(pfx + 'x2').value, 10) || def[2]));
+        const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById(pfx + 'y2').value, 10) || def[3]));
+        return [x1, y1, x2, y2];
+      }
+
+      function placeBox(b, z, visible) {
+        b.style.transition = 'none';
+        b.style.left = z[0] + '%';
+        b.style.top = z[1] + '%';
+        b.style.width = (z[2] - z[0]) + '%';
+        b.style.height = (z[3] - z[1]) + '%';
+        b.hidden = !visible;
       }
 
       function updateZoneBox(fromInput) {
-        const zi = parseInt(activeZoneSel.value, 10) || 0;
         if (fromInput === true) {
-          const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_x1').value, 10) || 0));
-          const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById('mz_y1').value, 10) || 0));
-          const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById('mz_x2').value, 10) || 100));
-          const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById('mz_y2').value, 10) || 100));
-          const zp = (zones[zi] && zones[zi][4] !== undefined) ? zones[zi][4] : curPan;
-          const zt = (zones[zi] && zones[zi][5] !== undefined) ? zones[zi][5] : curTilt;
-          zones[zi] = [x1, y1, x2, y2, zp, zt];
+          motionZone = readRect('mz_', [0, 0, 100, 100]);
+          blockZone = readRect('bz_', [10, 10, 40, 40]);
         }
-        const cnt = Math.max(1, Math.min(3, parseInt(zoneCntSel.value, 10) || 1));
-        for (let i = 0; i < 3; ++i) {
-          const b = zoneBoxes[i];
-          const z = zones[i] || [0, 0, 100, 100];
-          const cx1 = Math.max(0, Math.min(95, z[0]));
-          const cy1 = Math.max(0, Math.min(95, z[1]));
-          const cx2 = Math.max(cx1 + 5, Math.min(100, z[2]));
-          const cy2 = Math.max(cy1 + 5, Math.min(100, z[3]));
-          b.style.transition = 'none';
-          b.style.left = cx1 + '%';
-          b.style.top = cy1 + '%';
-          b.style.width = (cx2 - cx1) + '%';
-          b.style.height = (cy2 - cy1) + '%';
-          b.style.borderStyle = (i === zi) ? 'solid' : 'dashed';
-          b.hidden = !(!privacyOn && activeTab === 'ivs' && showZoneChk.checked && i < cnt);
-        }
+        const vis = (!privacyOn && activeTab === 'ivs' && showZoneChk.checked);
+        placeBox(motionBox, motionZone, vis);
+        placeBox(blockBox, blockZone, vis && blockEnChk.checked);
       }
 
-      ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2'].forEach(function (id) {
+      ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2', 'bz_x1', 'bz_y1', 'bz_x2', 'bz_y2'].forEach(function (id) {
         document.getElementById(id).addEventListener('input', function () { updateZoneBox(true); });
       });
-      zoneCntSel.addEventListener('change', function () {
-        const cnt = parseInt(zoneCntSel.value, 10) || 1;
-        if ((parseInt(activeZoneSel.value, 10) || 0) >= cnt) {
-          activeZoneSel.value = String(cnt - 1);
-          syncInputsFromZone();
-        }
-        updateZoneBox(false);
-      });
-      activeZoneSel.addEventListener('change', function () {
-        const zi = parseInt(activeZoneSel.value, 10) || 0;
-        const cnt = parseInt(zoneCntSel.value, 10) || 1;
-        if (zi >= cnt) zoneCntSel.value = String(zi + 1);
-        syncInputsFromZone();
-        updateZoneBox(false);
-      });
+      blockEnChk.addEventListener('change', function () { updateZoneBox(false); });
       showZoneChk.addEventListener('change', function () { updateZoneBox(false); });
+      document.querySelectorAll('[data-ptz-cap]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const inp = document.getElementById(this.getAttribute('data-ptz-cap'));
+          if (inp) inp.value = Math.round(curPan) + ',' + Math.round(curTilt);
+        });
+      });
       document.getElementById('btn-full-zone').addEventListener('click', function () {
         document.getElementById('mz_x1').value = 0;
         document.getElementById('mz_y1').value = 0;
@@ -1641,16 +1663,14 @@
             const bind = el.getAttribute('data-bind');
             if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
           });
-          ['motion_zone', 'motion_zone2', 'motion_zone3'].forEach(function (zk, idx) {
-            if (c[zk]) {
-              const parts = String(c[zk]).split(',');
-              if (parts.length >= 4) {
-                const nums = parts.slice(0, 6).map(Number);
-                if (nums.length === 4) nums.push(curPan, curTilt);
-                zones[idx] = nums;
-              }
-            }
-          });
+          if (c.motion_zone) {
+            const parts = String(c.motion_zone).split(',');
+            if (parts.length >= 4) motionZone = parts.slice(0, 4).map(Number);
+          }
+          if (c.block_zone) {
+            const parts = String(c.block_zone).split(',');
+            if (parts.length >= 4) blockZone = parts.slice(0, 4).map(Number);
+          }
           syncInputsFromZone();
           updateZoneBox(false);
           updateModeBtns(String(c.night_mode || '2'));
@@ -1672,9 +1692,9 @@
           p.set(k, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
         });
         p.set('privacy_mode', privacyOn ? '1' : '0');
-        p.set('motion_zone', zones[0].join(','));
-        p.set('motion_zone2', zones[1].join(','));
-        p.set('motion_zone3', zones[2].join(','));
+        p.set('motion_zone_cnt', '1');
+        p.set('motion_zone', motionZone.join(',') + ',' + curPan + ',' + curTilt);
+        p.set('block_zone', blockZone.join(','));
         return fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
           const el = document.getElementById(statusId || 'status-cam');
           if (el) {
