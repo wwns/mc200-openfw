@@ -1077,7 +1077,7 @@ static int init_imp() {
     if (IMP_Encoder_StartRecvPic(0) < 0) { fprintf(stderr, "[imp] Enc0 StartRecvPic failed\n"); return -1; }
     printf("[imp] 8:FS1_Jpeg\n");
 
-    // Channel 1: 1920x1080 on-demand JPEG snapshot / MJPEG
+    // Channel 1: 1280x720 on-demand JPEG snapshot / MJPEG (keeps <384KB for WSS tunnel & fast Wi-Fi)
     IMPFSChnAttr fs1;
     memset(&fs1, 0, sizeof(fs1));
     fs1.pixFmt = PIX_FMT_NV12;
@@ -1085,17 +1085,19 @@ static int init_imp() {
     fs1.outFrmRateDen = 1;
     fs1.nrVBs = 1;
     fs1.type = FS_PHY_CHANNEL;
-    fs1.picWidth = 1920;
-    fs1.picHeight = 1080;
-    fs1.scaler.enable = 0;
+    fs1.picWidth = 1280;
+    fs1.picHeight = 720;
+    fs1.scaler.enable = 1;
+    fs1.scaler.outwidth = 1280;
+    fs1.scaler.outheight = 720;
     if (IMP_FrameSource_CreateChn(1, &fs1) == 0 && IMP_FrameSource_SetChnAttr(1, &fs1) == 0) {
         if (IMP_Encoder_CreateGroup(1) == 0) {
             IMPEncoderCHNAttr jenc;
             memset(&jenc, 0, sizeof(jenc));
             jenc.encAttr.enType = PT_JPEG;
             jenc.encAttr.profile = 0;
-            jenc.encAttr.picWidth = 1920;
-            jenc.encAttr.picHeight = 1080;
+            jenc.encAttr.picWidth = 1280;
+            jenc.encAttr.picHeight = 720;
             if (IMP_Encoder_CreateChn(1, &jenc) == 0 && IMP_Encoder_RegisterChn(1, 1) == 0) {
                 IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
                 IMPCell enc1_cell = {DEV_ID_ENC, 1, 0};
