@@ -1053,12 +1053,22 @@
 
           <!-- Tab 2: SD i Cloudflare R2 -->
           <div class="tab-panel" id="panel-r2" hidden>
-            <div class="toggles-row">
-              <button type="button" class="btn btn-primary" id="btn-sd-mgr">Menedżer SD</button>
-              <button type="button" class="btn" id="btn-sched-mgr">Harmonogram</button>
-              <button type="button" class="btn" id="btn-r2-adv">Konfiguracja R2 / Tunel WSS</button>
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:10px;">
+              <div style="min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 8px;display:flex;flex-direction:column;gap:2px;">
+                <span class="muted" style="font-size:10px;text-transform:uppercase;letter-spacing:.04em;">SD</span>
+                <strong id="sd-live-st" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">--</strong>
+              </div>
+              <div style="min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 8px;display:flex;flex-direction:column;gap:2px;">
+                <span class="muted" style="font-size:10px;text-transform:uppercase;letter-spacing:.04em;">R2</span>
+                <strong id="r2-live-st" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">--</strong>
+              </div>
+              <div style="min-width:0;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 8px;display:flex;flex-direction:column;gap:2px;">
+                <span class="muted" style="font-size:10px;text-transform:uppercase;letter-spacing:.04em;">Tunel</span>
+                <strong id="tunnel-live-st" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">--</strong>
+              </div>
             </div>
 
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">1. Nagrywanie lokalne (SD)</div>
             <div class="fields-grid">
               <div>
                 <label class="field-label" for="sd_rec_mode">Tryb zapisu SD</label>
@@ -1078,65 +1088,27 @@
               </div>
             </div>
 
-            <div id="r2-adv-box" hidden style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
-              <div class="toggles-row" style="margin-bottom:8px;">
-                <label class="toggle-chip"><span>Usuń z SD po R2</span><input type="checkbox" id="r2_delete_after_upload"></label>
-              </div>
-              <div class="fields-grid">
-                <div>
-                  <label class="field-label" for="r2_mode">Tryb Cloudflare R2</label>
-                  <select id="r2_mode">
-                    <option value="0">Wyłączony (OFF)</option>
-                    <option value="1">Wszystko (nagrania + snap)</option>
-                    <option value="2">Tylko zdarzenia ruchu</option>
-                    <option value="3">Tylko snapshoty (lekki)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label" for="r2_snap_interval_sec">R2 Snapshot (sek)</label>
-                  <input type="number" id="r2_snap_interval_sec" value="60" min="10" max="3600">
-                </div>
-                <div>
-                  <label class="field-label" for="r2_prefix">R2 Prefix</label>
-                  <input type="text" id="r2_prefix" placeholder="np. mc200-salon">
-                </div>
-                <div class="field-full">
-                  <label class="field-label" for="r2_endpoint">R2 Endpoint</label>
-                  <input type="text" id="r2_endpoint" placeholder="https://xxx.r2.cloudflarestorage.com">
-                </div>
-                <div class="field-full">
-                  <label class="field-label" for="r2_bucket">R2 Bucket</label>
-                  <input type="text" id="r2_bucket" placeholder="nazwa-bucketa">
-                </div>
-                <div>
-                  <label class="field-label" for="r2_access_key">R2 Access Key</label>
-                  <input type="text" id="r2_access_key">
-                </div>
-                <div>
-                  <label class="field-label" for="r2_secret_key">R2 Secret Key</label>
-                  <input type="password" id="r2_secret_key">
-                </div>
-                <div class="field-full" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px;">
-                  <label class="toggle-chip" style="width:100%;justify-content:space-between;"><span>Zdalny podgląd na żywo (Tunel WSS → Worker)</span><input type="checkbox" id="tunnel_enable"></label>
-                </div>
-                <div class="field-full">
-                  <label class="field-label" for="tunnel_url">Tunnel URL (wss://.../ws/cam)</label>
-                  <input type="text" id="tunnel_url" placeholder="wss://mc200-r2-viewer.xxx.workers.dev/ws/cam">
-                </div>
-                <div class="field-full">
-                  <label class="field-label" for="tunnel_token">Tunnel Token (CAM_TOKEN)</label>
-                  <input type="password" id="tunnel_token" placeholder="sekretny token kamery">
-                </div>
-              </div>
-              <div style="margin-top:8px;display:flex;justify-content:flex-end;">
-                <button type="button" class="btn" id="btn-r2-test">Test R2</button>
+            <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px;border-top:1px solid var(--border);padding-top:10px;">2. Chmura i zdalny dostęp</div>
+            <div class="fields-grid" style="margin-bottom:8px;">
+              <div class="field-full">
+                <label class="field-label" for="r2_mode">Tryb Cloudflare R2</label>
+                <select id="r2_mode">
+                  <option value="0">Wyłączony (OFF)</option>
+                  <option value="1">Wszystko (nagrania + snap)</option>
+                  <option value="2">Tylko zdarzenia ruchu</option>
+                  <option value="3">Tylko snapshoty (lekki)</option>
+                </select>
               </div>
             </div>
+            <div class="toggles-row" style="margin-bottom:4px;">
+              <label class="toggle-chip"><span>Usuń z SD po R2</span><input type="checkbox" id="r2_delete_after_upload"></label>
+              <label class="toggle-chip"><span>Tunel WSS → Worker</span><input type="checkbox" id="tunnel_enable"></label>
+            </div>
 
-            <div class="r2-status-bar">
-              <span class="muted" id="r2-live-st">R2: --</span>
-              <span class="muted" id="tunnel-live-st">Tunel WSS: --</span>
-              <span class="muted" id="r2-test-st" style="font-weight:600;display:none;"></span>
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
+              <button type="button" class="btn btn-primary" id="btn-sd-mgr">Nagrania SD</button>
+              <button type="button" class="btn" id="btn-sched-mgr">Harmonogram</button>
+              <button type="button" class="btn" id="btn-r2-adv">Klucze R2</button>
             </div>
 
             <div class="panel-footer">
@@ -1244,6 +1216,57 @@
       <div class="panel-footer" style="border-top:1px solid var(--border);padding-top:10px;">
         <span class="save-status" id="status-sched">Zapisano i zastosowano</span>
         <button type="button" class="btn btn-primary" data-save="status-sched">Zapisz harmonogram</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="r2-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:65;display:flex;align-items:center;justify-content:center;padding:12px;">
+    <div class="card" style="width:100%;max-width:560px;max-height:90vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:16px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-lg);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--border);padding-bottom:8px;">
+        <strong style="font-size:14px;">Klucze Cloudflare R2 i Tunel WSS</strong>
+        <button type="button" class="btn" id="btn-r2-close" style="padding:4px 10px;font-size:12px;">Zamknij</button>
+      </div>
+      <div class="fields-grid">
+        <div>
+          <label class="field-label" for="r2_snap_interval_sec">R2 Snapshot (sek)</label>
+          <input type="number" id="r2_snap_interval_sec" value="60" min="10" max="3600">
+        </div>
+        <div>
+          <label class="field-label" for="r2_prefix">R2 Prefix</label>
+          <input type="text" id="r2_prefix" placeholder="np. mc200-salon">
+        </div>
+        <div class="field-full">
+          <label class="field-label" for="r2_endpoint">R2 Endpoint</label>
+          <input type="text" id="r2_endpoint" placeholder="https://xxx.r2.cloudflarestorage.com">
+        </div>
+        <div class="field-full">
+          <label class="field-label" for="r2_bucket">R2 Bucket</label>
+          <input type="text" id="r2_bucket" placeholder="nazwa-bucketa">
+        </div>
+        <div>
+          <label class="field-label" for="r2_access_key">R2 Access Key</label>
+          <input type="text" id="r2_access_key">
+        </div>
+        <div>
+          <label class="field-label" for="r2_secret_key">R2 Secret Key</label>
+          <input type="password" id="r2_secret_key">
+        </div>
+        <div class="field-full" style="border-top:1px solid var(--border);padding-top:8px;margin-top:4px;">
+          <label class="field-label" for="tunnel_url">Tunnel URL (wss://.../ws/cam)</label>
+          <input type="text" id="tunnel_url" placeholder="wss://mc200-r2-viewer.xxx.workers.dev/ws/cam">
+        </div>
+        <div class="field-full">
+          <label class="field-label" for="tunnel_token">Tunnel Token (CAM_TOKEN)</label>
+          <input type="password" id="tunnel_token" placeholder="sekretny token kamery">
+        </div>
+      </div>
+      <div class="muted" id="r2-test-st" style="font-size:12px;font-weight:600;display:none;"></div>
+      <div class="panel-footer" style="border-top:1px solid var(--border);padding-top:10px;">
+        <span class="save-status" id="status-r2-modal">Zapisano i zastosowano</span>
+        <div class="panel-actions">
+          <button type="button" class="btn" id="btn-r2-test">Test R2</button>
+          <button type="button" class="btn btn-primary" data-save="status-r2-modal">Zapisz i zastosuj</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1642,7 +1665,7 @@
           const r2t = document.getElementById('r2-test-st');
           if (r2t) { r2t.style.display = 'block'; r2t.style.color = '#fbbf24'; r2t.textContent = 'Test: łączenie...'; }
           btnR2Test.disabled = true;
-          saveCfg('status-r2')
+          saveCfg('status-r2-modal')
             .then(() => fetch('/api/r2_test'))
             .then(r => r.json())
             .then(j => {
@@ -1686,10 +1709,15 @@
           if (!men) { mv.textContent = 'OFF'; mv.className = 'stat-val'; }
           else if (j.motion) { mv.textContent = 'WYKRYTO! (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val warning'; }
           else { mv.textContent = 'Czuwa (' + (j.motion_count || 0) + ')'; mv.className = 'stat-val success'; }
+          const sdModeEl = document.getElementById('sd_rec_mode');
+          const sds = document.getElementById('sd-live-st');
+          if (sds && sdModeEl) {
+            sds.textContent = sdModeEl.value === '0' ? 'OFF' : (sdModeEl.value === '2' ? 'Ruch' : '24/7');
+          }
           const r2s = document.getElementById('r2-live-st');
-          if (r2s && j.r2_status) r2s.textContent = 'R2: ' + j.r2_status;
+          if (r2s && j.r2_status) { r2s.textContent = j.r2_status; r2s.title = j.r2_status; }
           const tuns = document.getElementById('tunnel-live-st');
-          if (tuns && j.tunnel_status) tuns.textContent = 'Tunel WSS: ' + j.tunnel_status;
+          if (tuns && j.tunnel_status) tuns.textContent = j.tunnel_status;
           const nowSec = Math.floor(Date.now() / 1000);
           if (j.ts && Math.abs(nowSec - j.ts) > 60) {
             const tzMin = -new Date().getTimezoneOffset();
@@ -1707,12 +1735,12 @@
         schedModal.addEventListener('click', function (e) { if (e.target === schedModal) schedModal.hidden = true; });
       }
       const r2AdvBtn = document.getElementById('btn-r2-adv');
-      const r2AdvBox = document.getElementById('r2-adv-box');
-      if (r2AdvBtn && r2AdvBox) {
-        r2AdvBtn.addEventListener('click', function () {
-          r2AdvBox.hidden = !r2AdvBox.hidden;
-          this.classList.toggle('active-success', !r2AdvBox.hidden);
-        });
+      const r2Modal = document.getElementById('r2-modal');
+      const r2Close = document.getElementById('btn-r2-close');
+      if (r2AdvBtn && r2Modal && r2Close) {
+        r2AdvBtn.addEventListener('click', function () { r2Modal.hidden = false; });
+        r2Close.addEventListener('click', function () { r2Modal.hidden = true; });
+        r2Modal.addEventListener('click', function (e) { if (e.target === r2Modal) r2Modal.hidden = true; });
       }
 
       // SD File Manager Modal
@@ -1960,6 +1988,12 @@
         document.getElementById('btn-sdm-close').addEventListener('click', () => {
           closePlayer();
           modal.hidden = true;
+        });
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) {
+            closePlayer();
+            modal.hidden = true;
+          }
         });
         document.getElementById('btn-sdm-refresh').addEventListener('click', fetchManager);
         document.getElementById('btn-sdm-back').addEventListener('click', closePlayer);
