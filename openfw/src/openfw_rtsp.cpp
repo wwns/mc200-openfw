@@ -22,7 +22,6 @@ extern "C" {
 #include <imp/imp_isp.h>
 #include <imp/imp_framesource.h>
 #include <imp/imp_encoder.h>
-#include <imp/imp_osd.h>
 #include <imp/imp_audio.h>
 #include <imp/imp_ivs.h>
 #include <imp/imp_ivs_move.h>
@@ -80,12 +79,8 @@ static int g_privacy_mode = 0;
 static int g_patrol_enable = 0;
 static int g_mz_cnt = 1;
 static int g_mz[3][6] = {{0,0,100,100,178,14},{10,10,50,50,178,14},{50,50,90,90,178,14}};
-static int g_block_enable = 0;
-static int g_bz[4] = {10, 10, 40, 40};
 static int g_patrol_cnt = 0;
 static int g_patrol_pts[4][2] = {{90, 35}, {150, 35}, {210, 35}, {270, 35}};
-static IMPRgnHandle g_osd_rgn0 = INVHANDLE;
-static IMPRgnHandle g_osd_rgn1 = INVHANDLE;
 static int g_sd_rec_enable = 1;
 static int g_sd_rec_mode = -1; // -1 = derive from sd_rec_enable; 0=OFF, 1=Continuous, 2=Motion-only
 static int g_sd_post_motion_sec = 20;
@@ -145,13 +140,6 @@ static void load_config(const char* path) {
                 g_patrol_pts[pi][1] = (int)(pt + 0.5);
             }
         }
-        else if (strcmp(k, "block_enable") == 0) g_block_enable = atoi(v) ? 1 : 0;
-        else if (strcmp(k, "block_zone") == 0) {
-            int x1 = 10, y1 = 10, x2 = 40, y2 = 40;
-            if (sscanf(v, "%d,%d,%d,%d", &x1, &y1, &x2, &y2) == 4) {
-                g_bz[0] = x1; g_bz[1] = y1; g_bz[2] = x2; g_bz[3] = y2;
-            }
-        }
         else if (strcmp(k, "motion_zone_cnt") == 0) g_mz_cnt = atoi(v);
         else if (strcmp(k, "motion_zone") == 0) {
             int x1 = 0, y1 = 0, x2 = 100, y2 = 100; double zp = 178.0, zt = 14.0;
@@ -193,10 +181,6 @@ static void load_config(const char* path) {
         if (g_mz[z][2] <= g_mz[z][0]) g_mz[z][2] = g_mz[z][0] + 5; if (g_mz[z][2] > 100) g_mz[z][2] = 100;
         if (g_mz[z][3] <= g_mz[z][1]) g_mz[z][3] = g_mz[z][1] + 5; if (g_mz[z][3] > 100) g_mz[z][3] = 100;
     }
-    if (g_bz[0] < 0) g_bz[0] = 0; if (g_bz[0] > 95) g_bz[0] = 95;
-    if (g_bz[1] < 0) g_bz[1] = 0; if (g_bz[1] > 95) g_bz[1] = 95;
-    if (g_bz[2] <= g_bz[0]) g_bz[2] = g_bz[0] + 5; if (g_bz[2] > 100) g_bz[2] = 100;
-    if (g_bz[3] <= g_bz[1]) g_bz[3] = g_bz[1] + 5; if (g_bz[3] > 100) g_bz[3] = 100;
     if (g_patrol_cnt < 0) g_patrol_cnt = 0;
     if (g_patrol_cnt > 4) g_patrol_cnt = 4;
     for (int pi = 0; pi < 4; ++pi) {
@@ -265,35 +249,6 @@ static int compute_ir_led(int night) {
     return night ? 1 : 0;
 }
 
-static void apply_block_zone() {
-    struct { IMPRgnHandle rgn; int grp; int w; int h; } targets[2] = {
-        { g_osd_rgn0, 0, g_width, g_height },
-        { g_osd_rgn1, 1, 1280, 720 }
-    };
-    for (int i = 0; i < 2; ++i) {
-        if (targets[i].rgn == INVHANDLE) continue;
-        int l = ((g_bz[0] * targets[i].w) / 100) & ~1;
-        int t = ((g_bz[1] * targets[i].h) / 100) & ~1;
-        int w = (((g_bz[2] - g_bz[0]) * targets[i].w) / 100) & ~1;
-        int h = (((g_bz[3] - g_bz[1]) * targets[i].h) / 100) & ~1;
-        if (w < 8) w = 8;
-        if (h < 8) h = 8;
-        if (l + w > targets[i].w) w = (targets[i].w - l) & ~1;
-        if (t + h > targets[i].h) h = (targets[i].h - t) & ~1;
-        IMPOSDRgnAttr rattr;
-        memset(&rattr, 0, sizeof(rattr));
-        rattr.type = OSD_REG_COVER;
-        rattr.fmt = PIX_FMT_BGRA;
-        rattr.rect.p0.x = l;
-        rattr.rect.p0.y = t;
-        rattr.rect.p1.x = l + w - 1;
-        rattr.rect.p1.y = t + h - 1;
-        rattr.data.coverData.color = 0xff000000;
-        IMP_OSD_SetRgnAttr(targets[i].rgn, &rattr);
-        IMP_OSD_ShowRgn(targets[i].rgn, targets[i].grp, g_block_enable ? 1 : 0);
-    }
-}
-
 static void apply_isp_settings() {
     IMP_ISP_Tuning_SetISPRunningMode(g_effective_night ? IMPISP_RUNNING_MODE_NIGHT : IMPISP_RUNNING_MODE_DAY);
     IMP_ISP_Tuning_SetBrightness((unsigned char)g_brightness);
@@ -305,7 +260,6 @@ static void apply_isp_settings() {
     IMP_ISP_Tuning_SetAntiFlickerAttr(g_antiflicker == 60 ? IMPISP_ANTIFLICKER_60HZ : IMPISP_ANTIFLICKER_50HZ);
     IMP_ISP_Tuning_SetTemperStrength(g_effective_night ? 192 : 148);
     IMP_ISP_Tuning_SetSinterStrength(g_effective_night ? 180 : 136);
-    apply_block_zone();
     if (g_fps != g_applied_fps) {
         int rc_isp = IMP_ISP_Tuning_SetSensorFPS(g_fps, 1);
         IMPEncoderFrmRate efps;
@@ -400,10 +354,7 @@ static void build_ivs_param_at(StockMoveParam* p, int /*cur_pan*/, int /*cur_til
                 int ry2 = y1 + ((r + 1) * h) / 3;
                 if (rx2 >= 640) rx2 = 639;
                 if (ry2 >= 360) ry2 = 359;
-                double cx_pct = (((rx1 + rx2) * 0.5) / 640.0) * 100.0;
-                double cy_pct = (((ry1 + ry2) * 0.5) / 360.0) * 100.0;
-                bool in_block = (g_block_enable && cx_pct >= g_bz[0] && cx_pct <= g_bz[2] && cy_pct >= g_bz[1] && cy_pct <= g_bz[3]);
-                p->sense[idx] = in_block ? 0 : g_motion_sense;
+                p->sense[idx] = g_motion_sense;
                 p->roiRect[idx].p0.x = rx1;
                 p->roiRect[idx].p0.y = ry1;
                 p->roiRect[idx].p1.x = rx2;
@@ -1137,28 +1088,8 @@ static int init_imp() {
     if (IMP_Encoder_RegisterChn(0, 0) < 0) { fprintf(stderr, "[imp] Enc0 RegisterChn failed\n"); return -1; }
 
     IMPCell fs_cell = {DEV_ID_FS, 0, 0};
-    IMPCell osd_cell = {DEV_ID_OSD, 0, 0};
     IMPCell enc_cell = {DEV_ID_ENC, 0, 0};
-    bool osd0_ok = false;
-    if (IMP_OSD_CreateGroup(0) == 0) {
-        g_osd_rgn0 = IMP_OSD_CreateRgn(nullptr);
-        if (g_osd_rgn0 != INVHANDLE) {
-            IMPOSDGrpRgnAttr gr;
-            memset(&gr, 0, sizeof(gr));
-            gr.show = 0;
-            gr.layer = 0;
-            if (IMP_OSD_RegisterRgn(g_osd_rgn0, 0, &gr) == 0 &&
-                IMP_System_Bind(&fs_cell, &osd_cell) == 0 &&
-                IMP_System_Bind(&osd_cell, &enc_cell) == 0 &&
-                IMP_OSD_Start(0) == 0) {
-                osd0_ok = true;
-            }
-        }
-    }
-    if (!osd0_ok) {
-        g_osd_rgn0 = INVHANDLE;
-        if (IMP_System_Bind(&fs_cell, &enc_cell) < 0) { fprintf(stderr, "[imp] Bind0 failed\n"); return -1; }
-    }
+    if (IMP_System_Bind(&fs_cell, &enc_cell) < 0) { fprintf(stderr, "[imp] Bind0 failed\n"); return -1; }
 
     if (IMP_FrameSource_EnableChn(0) < 0) { fprintf(stderr, "[imp] FS0 EnableChn failed\n"); return -1; }
     if (IMP_Encoder_StartRecvPic(0) < 0) { fprintf(stderr, "[imp] Enc0 StartRecvPic failed\n"); return -1; }
@@ -1187,34 +1118,11 @@ static int init_imp() {
             jenc.encAttr.picHeight = fs1.picHeight;
             if (IMP_Encoder_CreateChn(1, &jenc) == 0 && IMP_Encoder_RegisterChn(1, 1) == 0) {
                 IMPCell fs1_cell = {DEV_ID_FS, 1, 0};
-                IMPCell osd1_cell = {DEV_ID_OSD, 1, 0};
                 IMPCell enc1_cell = {DEV_ID_ENC, 1, 0};
-                bool osd1_ok = false;
-                if (IMP_OSD_CreateGroup(1) == 0) {
-                    g_osd_rgn1 = IMP_OSD_CreateRgn(nullptr);
-                    if (g_osd_rgn1 != INVHANDLE) {
-                        IMPOSDGrpRgnAttr gr1;
-                        memset(&gr1, 0, sizeof(gr1));
-                        gr1.show = 0;
-                        gr1.layer = 0;
-                        if (IMP_OSD_RegisterRgn(g_osd_rgn1, 1, &gr1) == 0 &&
-                            IMP_System_Bind(&fs1_cell, &osd1_cell) == 0 &&
-                            IMP_System_Bind(&osd1_cell, &enc1_cell) == 0 &&
-                            IMP_OSD_Start(1) == 0) {
-                            osd1_ok = true;
-                        }
-                    }
-                }
-                if (!osd1_ok) {
-                    g_osd_rgn1 = INVHANDLE;
-                    if (IMP_System_Bind(&fs1_cell, &enc1_cell) == 0) IMP_FrameSource_EnableChn(1);
-                } else {
-                    IMP_FrameSource_EnableChn(1);
-                }
+                if (IMP_System_Bind(&fs1_cell, &enc1_cell) == 0) IMP_FrameSource_EnableChn(1);
             }
         }
     }
-    apply_block_zone();
     // Channel 2: 640x360 IVS Motion Detection
     printf("[imp] 9:IVS\n");
     IMPFSChnAttr fs2;

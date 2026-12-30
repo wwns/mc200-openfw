@@ -814,7 +814,6 @@
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
             <img id="cam" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
             <div id="zone-box-1" hidden style="position:absolute;border:2px solid #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;color:#38bdf8;font-size:11px;font-weight:700;padding:2px 5px;">Strefa ruchu</div>
-            <div id="zone-box-2" hidden style="position:absolute;border:2px dashed #ef4444;background:rgba(0,0,0,0.45);pointer-events:none;z-index:11;color:#fca5a5;font-size:11px;font-weight:700;padding:2px 5px;">Block Zone</div>
           </div>
 
           <div class="paused-banner" id="paused-banner" hidden>
@@ -984,8 +983,7 @@
               <label class="toggle-chip"><span>Śledzenie celu (PTZ)</span><input type="checkbox" id="target_track"></label>
               <label class="toggle-chip"><span>Patrol PTZ</span><input type="checkbox" id="patrol_enable"></label>
               <label class="toggle-chip"><span>Syrena przy ruchu</span><input type="checkbox" id="motion_siren"></label>
-              <label class="toggle-chip"><span>Pokaż strefy</span><input type="checkbox" id="show_zone" checked></label>
-              <label class="toggle-chip"><span>Zasłonięcie (Block Zone)</span><input type="checkbox" id="block_enable"></label>
+              <label class="toggle-chip"><span>Pokaż strefę</span><input type="checkbox" id="show_zone" checked></label>
             </div>
             <div class="sliders-grid">
               <div class="control-row" style="grid-column:1 / -1;">
@@ -994,13 +992,6 @@
               </div>
             </div>
             <div class="fields-grid">
-              <div style="grid-column:1 / -1;">
-                <label class="field-label" for="draw_target">Rysuj myszką na podglądzie</label>
-                <select id="draw_target">
-                  <option value="motion" selected>Strefa detekcji ruchu (niebieska)</option>
-                  <option value="block">Strefa zasłonięcia — Block Zone (czarna)</option>
-                </select>
-              </div>
               <div>
                 <label class="field-label" for="mz_x1">Ruch X1 (%)</label>
                 <input type="number" id="mz_x1" value="0" min="0" max="95">
@@ -1016,22 +1007,6 @@
               <div>
                 <label class="field-label" for="mz_y2">Ruch Y2 (%)</label>
                 <input type="number" id="mz_y2" value="100" min="5" max="100">
-              </div>
-              <div>
-                <label class="field-label" for="bz_x1">Block X1 (%)</label>
-                <input type="number" id="bz_x1" value="10" min="0" max="95">
-              </div>
-              <div>
-                <label class="field-label" for="bz_y1">Block Y1 (%)</label>
-                <input type="number" id="bz_y1" value="10" min="0" max="95">
-              </div>
-              <div>
-                <label class="field-label" for="bz_x2">Block X2 (%)</label>
-                <input type="number" id="bz_x2" value="40" min="5" max="100">
-              </div>
-              <div>
-                <label class="field-label" for="bz_y2">Block Y2 (%)</label>
-                <input type="number" id="bz_y2" value="40" min="5" max="100">
               </div>
               <div style="grid-column:1 / -1;">
                 <label class="field-label" for="patrol_cnt">Punkty patrolu PTZ (Pan,Tilt)</label>
@@ -1305,7 +1280,7 @@
       const KEYS = ['fps', 'bitrate', 'brightness', 'contrast', 'saturation', 'sharpness', 'hflip', 'vflip',
                     'night_mode', 'ir_led_mode', 'mic_enable', 'mic_vol', 'spk_vol', 'siren_type',
                     'motion_enable', 'target_track', 'patrol_enable', 'patrol_cnt', 'patrol_p1', 'patrol_p2', 'patrol_p3', 'patrol_p4',
-                    'privacy_mode', 'motion_sense', 'motion_siren', 'block_enable',
+                    'privacy_mode', 'motion_sense', 'motion_siren',
                     'sd_rec_mode', 'sd_post_motion_sec', 'sd_seg_sec', 'sd_sched_enable', 'sd_sched_start', 'sd_sched_end', 'sd_sched_days',
                     'r2_mode', 'r2_sched_enable', 'r2_sched_start', 'r2_sched_end', 'r2_sched_days', 'r2_delete_after_upload',
                     'r2_prefix', 'r2_endpoint', 'r2_bucket', 'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec',
@@ -1355,11 +1330,10 @@
           const x1 = Math.min(zx0, p.x), y1 = Math.min(zy0, p.y);
           const x2 = Math.max(x1 + 5, Math.min(100, Math.max(zx0, p.x)));
           const y2 = Math.max(y1 + 5, Math.min(100, Math.max(zy0, p.y)));
-          const pfx = (drawTargetSel.value === 'block') ? 'bz_' : 'mz_';
-          document.getElementById(pfx + 'x1').value = x1;
-          document.getElementById(pfx + 'y1').value = y1;
-          document.getElementById(pfx + 'x2').value = x2;
-          document.getElementById(pfx + 'y2').value = y2;
+          document.getElementById('mz_x1').value = x1;
+          document.getElementById('mz_y1').value = y1;
+          document.getElementById('mz_x2').value = x2;
+          document.getElementById('mz_y2').value = y2;
           updateZoneBox(true);
           return;
         }
@@ -1556,18 +1530,14 @@
         });
       });
 
-      // Tabs & Static 2D Zone + Block Zone overlay
+      // Tabs & Static 2D Zone overlay
       const tabBtns = document.querySelectorAll('.tab-btn');
       const panelCam = document.getElementById('panel-cam');
       const panelIvs = document.getElementById('panel-ivs');
       const panelR2 = document.getElementById('panel-r2');
       const motionBox = document.getElementById('zone-box-1');
-      const blockBox = document.getElementById('zone-box-2');
       const showZoneChk = document.getElementById('show_zone');
-      const blockEnChk = document.getElementById('block_enable');
-      const drawTargetSel = document.getElementById('draw_target');
       let motionZone = [0, 0, 100, 100];
-      let blockZone = [10, 10, 40, 40];
       let curPan = 178, curTilt = 14;
       let activeTab = 'cam';
 
@@ -1576,10 +1546,6 @@
         document.getElementById('mz_y1').value = motionZone[1];
         document.getElementById('mz_x2').value = motionZone[2];
         document.getElementById('mz_y2').value = motionZone[3];
-        document.getElementById('bz_x1').value = blockZone[0];
-        document.getElementById('bz_y1').value = blockZone[1];
-        document.getElementById('bz_x2').value = blockZone[2];
-        document.getElementById('bz_y2').value = blockZone[3];
       }
 
       function readRect(pfx, def) {
@@ -1602,17 +1568,14 @@
       function updateZoneBox(fromInput) {
         if (fromInput === true) {
           motionZone = readRect('mz_', [0, 0, 100, 100]);
-          blockZone = readRect('bz_', [10, 10, 40, 40]);
         }
         const vis = (!privacyOn && activeTab === 'ivs' && showZoneChk.checked);
         placeBox(motionBox, motionZone, vis);
-        placeBox(blockBox, blockZone, vis && blockEnChk.checked);
       }
 
-      ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2', 'bz_x1', 'bz_y1', 'bz_x2', 'bz_y2'].forEach(function (id) {
+      ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2'].forEach(function (id) {
         document.getElementById(id).addEventListener('input', function () { updateZoneBox(true); });
       });
-      blockEnChk.addEventListener('change', function () { updateZoneBox(false); });
       showZoneChk.addEventListener('change', function () { updateZoneBox(false); });
       document.querySelectorAll('[data-ptz-cap]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -1667,10 +1630,6 @@
             const parts = String(c.motion_zone).split(',');
             if (parts.length >= 4) motionZone = parts.slice(0, 4).map(Number);
           }
-          if (c.block_zone) {
-            const parts = String(c.block_zone).split(',');
-            if (parts.length >= 4) blockZone = parts.slice(0, 4).map(Number);
-          }
           syncInputsFromZone();
           updateZoneBox(false);
           updateModeBtns(String(c.night_mode || '2'));
@@ -1694,7 +1653,6 @@
         p.set('privacy_mode', privacyOn ? '1' : '0');
         p.set('motion_zone_cnt', '1');
         p.set('motion_zone', motionZone.join(',') + ',' + curPan + ',' + curTilt);
-        p.set('block_zone', blockZone.join(','));
         return fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
           const el = document.getElementById(statusId || 'status-cam');
           if (el) {
