@@ -812,7 +812,7 @@
           </div>
 
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
-            <img id="cam" src="/stream.mjpg" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
+            <img id="cam" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
             <div id="zone-box-1" hidden style="position:absolute;border:2px dashed #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;color:#38bdf8;font-size:11px;font-weight:700;padding:2px 5px;transition:left 0.14s linear,top 0.14s linear,width 0.14s linear,height 0.14s linear;">1</div>
             <div id="zone-box-2" hidden style="position:absolute;border:2px dashed #f59e0b;background:rgba(245,158,11,0.14);pointer-events:none;z-index:10;color:#f59e0b;font-size:11px;font-weight:700;padding:2px 5px;transition:left 0.14s linear,top 0.14s linear,width 0.14s linear,height 0.14s linear;">2</div>
             <div id="zone-box-3" hidden style="position:absolute;border:2px dashed #10b981;background:rgba(16,185,129,0.14);pointer-events:none;z-index:10;color:#10b981;font-size:11px;font-weight:700;padding:2px 5px;transition:left 0.14s linear,top 0.14s linear,width 0.14s linear,height 0.14s linear;">3</div>
@@ -1344,11 +1344,77 @@
         videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
       });
 
-      // Smooth Live MJPEG Stream (/stream.mjpg)
+      // Smooth Double-Buffered Live MJPEG Stream (/stream.mjpg) — zero black/partial frames
       let previewOn = true;
+      let streamAbort = null;
+      let lastBlobUrl = null;
+      let streamBusy = false;
+      function stopStream() {
+        if (streamAbort) { streamAbort.abort(); streamAbort = null; }
+      }
+      function showJpegBytes(u8) {
+        if (streamBusy) return;
+        streamBusy = true;
+        const blob = new Blob([u8], { type: 'image/jpeg' });
+        const url = URL.createObjectURL(blob);
+        const tmp = new Image();
+        const apply = function () {
+          camImg.src = url;
+          if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+          lastBlobUrl = url;
+          streamBusy = false;
+        };
+        tmp.onload = function () {
+          if (tmp.decode) tmp.decode().then(apply).catch(apply);
+          else apply();
+        };
+        tmp.onerror = function () { URL.revokeObjectURL(url); streamBusy = false; };
+        tmp.src = url;
+      }
       function startStream() {
-        camImg.src = '/stream.mjpg?t=' + Date.now();
+        stopStream();
+        if (!previewOn) return;
         hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        if (!window.ReadableStream || !window.fetch) {
+          camImg.src = '/stream.mjpg?t=' + Date.now();
+          return;
+        }
+        const ac = new AbortController();
+        streamAbort = ac;
+        fetch('/stream.mjpg?t=' + Date.now(), { signal: ac.signal, cache: 'no-store' }).then(function (r) {
+          if (!r.ok || !r.body) throw new Error('http');
+          const reader = r.body.getReader();
+          let buf = new Uint8Array(0);
+          function pump() {
+            return reader.read().then(function (res) {
+              if (res.done || !previewOn || streamAbort !== ac) return;
+              const chunk = res.value;
+              const nb = new Uint8Array(buf.length + chunk.length);
+              nb.set(buf, 0); nb.set(chunk, buf.length);
+              buf = nb;
+              while (true) {
+                let soi = -1;
+                for (let i = 0; i + 1 < buf.length; ++i) {
+                  if (buf[i] === 0xff && buf[i + 1] === 0xd8) { soi = i; break; }
+                }
+                if (soi < 0) { if (buf.length > 65536) buf = new Uint8Array(0); break; }
+                if (soi > 0) buf = buf.slice(soi);
+                let eoi = -1;
+                for (let i = 2; i + 1 < buf.length; ++i) {
+                  if (buf[i] === 0xff && buf[i + 1] === 0xd9) { eoi = i + 2; break; }
+                }
+                if (eoi < 0) { if (buf.length > 1048576) buf = new Uint8Array(0); break; }
+                const frame = buf.slice(0, eoi);
+                buf = buf.slice(eoi);
+                showJpegBytes(frame);
+              }
+              return pump();
+            });
+          }
+          return pump();
+        }).catch(function () {}).finally(function () {
+          if (streamAbort === ac && previewOn) setTimeout(startStream, 800);
+        });
       }
       function snap() {
         if (previewOn) startStream();
@@ -1357,9 +1423,6 @@
           hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
         }
       }
-      camImg.addEventListener('error', function () {
-        if (previewOn) setTimeout(startStream, 1000);
-      });
       btnRefresh.addEventListener('click', snap);
       btnPreview.addEventListener('click', function () {
         previewOn = !previewOn;
@@ -1368,8 +1431,9 @@
         liveDot.classList.toggle('off', !previewOn);
         pausedBanner.hidden = previewOn;
         if (previewOn) startStream();
-        else camImg.src = '';
+        else { stopStream(); camImg.src = ''; }
       });
+      startStream();
       setInterval(function () {
         if (previewOn) hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
       }, 1000);
