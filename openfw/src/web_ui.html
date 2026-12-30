@@ -527,13 +527,13 @@
     /* Tabbed Settings Rail */
     .tabs-nav {
       display: grid;
-      grid-template-columns: 1.28fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
       background: var(--bg-input);
       border-bottom: 1px solid var(--border);
     }
 
     .tab-btn {
-      padding: 10px 8px;
+      padding: 10px 6px;
       background: transparent;
       border: none;
       border-bottom: 2px solid transparent;
@@ -546,15 +546,13 @@
       transition: color 0.15s, border-color 0.15s, background-color 0.15s;
     }
 
-    .tab-btn:hover {
-      color: var(--text-primary);
-    }
-
-    .tab-btn.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
-      background: var(--bg-panel);
-    }
+    .tab-btn[data-tab="cam"] { color: rgba(56,189,248,0.75); }
+    .tab-btn[data-tab="ivs"] { color: rgba(245,158,11,0.75); }
+    .tab-btn[data-tab="r2"] { color: rgba(16,185,129,0.75); }
+    .tab-btn:hover { filter: brightness(1.2); }
+    .tab-btn.active[data-tab="cam"] { color: #38bdf8; border-bottom-color: #38bdf8; background: rgba(56,189,248,0.12); }
+    .tab-btn.active[data-tab="ivs"] { color: #f59e0b; border-bottom-color: #f59e0b; background: rgba(245,158,11,0.12); }
+    .tab-btn.active[data-tab="r2"] { color: #10b981; border-bottom-color: #10b981; background: rgba(16,185,129,0.12); }
 
     .tab-panel {
       padding: 14px;
@@ -1056,9 +1054,8 @@
           <!-- Tab 2: SD i Cloudflare R2 -->
           <div class="tab-panel" id="panel-r2" hidden>
             <div class="toggles-row">
-              <label class="toggle-chip"><span>Harmonogram SD</span><input type="checkbox" id="sd_sched_enable"></label>
               <button type="button" class="btn btn-primary" id="btn-sd-mgr">Menedżer SD</button>
-              <button type="button" class="btn" id="btn-sd-format" style="color:var(--danger);border-color:rgba(239,68,68,0.4);">Formatuj SD</button>
+              <button type="button" class="btn" id="btn-sched-mgr">Harmonogram</button>
               <button type="button" class="btn" id="btn-r2-adv">Konfiguracja R2 / Tunel WSS</button>
             </div>
 
@@ -1079,23 +1076,10 @@
                 <label class="field-label" for="sd_post_motion_sec">Dogrywanie po ruchu (s)</label>
                 <input type="number" id="sd_post_motion_sec" value="20" min="5" max="300">
               </div>
-              <div>
-                <label class="field-label" for="sd_sched_days">Dni SD (Pn-Nd, 1/0)</label>
-                <input type="text" id="sd_sched_days" value="1111111" maxlength="7">
-              </div>
-              <div>
-                <label class="field-label" for="sd_sched_start">SD Od (HH:MM)</label>
-                <input type="text" id="sd_sched_start" value="00:00" maxlength="5">
-              </div>
-              <div>
-                <label class="field-label" for="sd_sched_end">SD Do (HH:MM)</label>
-                <input type="text" id="sd_sched_end" value="23:59" maxlength="5">
-              </div>
             </div>
 
             <div id="r2-adv-box" hidden style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px;">
               <div class="toggles-row" style="margin-bottom:8px;">
-                <label class="toggle-chip"><span>Harmonogram R2</span><input type="checkbox" id="r2_sched_enable"></label>
                 <label class="toggle-chip"><span>Usuń z SD po R2</span><input type="checkbox" id="r2_delete_after_upload"></label>
               </div>
               <div class="fields-grid">
@@ -1111,18 +1095,6 @@
                 <div>
                   <label class="field-label" for="r2_snap_interval_sec">R2 Snapshot (sek)</label>
                   <input type="number" id="r2_snap_interval_sec" value="60" min="10" max="3600">
-                </div>
-                <div>
-                  <label class="field-label" for="r2_sched_start">R2 Od (HH:MM)</label>
-                  <input type="text" id="r2_sched_start" value="00:00" maxlength="5">
-                </div>
-                <div>
-                  <label class="field-label" for="r2_sched_end">R2 Do (HH:MM)</label>
-                  <input type="text" id="r2_sched_end" value="23:59" maxlength="5">
-                </div>
-                <div>
-                  <label class="field-label" for="r2_sched_days">Dni R2 (Pn-Nd, 1/0)</label>
-                  <input type="text" id="r2_sched_days" value="1111111" maxlength="7">
                 </div>
                 <div>
                   <label class="field-label" for="r2_prefix">R2 Prefix</label>
@@ -1186,7 +1158,10 @@
           <strong style="font-size:14px;">Menedżer nagrań microSD</strong>
           <span class="muted" id="sdm-free" style="font-size:11.5px;"></span>
         </div>
-        <button type="button" class="btn" id="btn-sdm-close" style="padding:4px 10px;font-size:12px;">Zamknij</button>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <button type="button" class="btn" id="btn-sd-format" style="padding:4px 10px;font-size:12px;color:var(--danger);border-color:rgba(239,68,68,0.4);">Formatuj SD</button>
+          <button type="button" class="btn" id="btn-sdm-close" style="padding:4px 10px;font-size:12px;">Zamknij</button>
+        </div>
       </div>
       <div id="sdm-toolbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--border);">
         <div style="display:flex;gap:4px;flex-wrap:wrap;">
@@ -1226,6 +1201,49 @@
         <div style="display:flex;justify-content:center;padding:4px 0;">
           <button type="button" class="btn" id="btn-sdm-more" hidden style="padding:5px 14px;font-size:12px;">Załaduj więcej</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="sched-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:65;display:flex;align-items:center;justify-content:center;padding:12px;">
+    <div class="card" style="width:100%;max-width:520px;display:flex;flex-direction:column;gap:12px;padding:16px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-lg);">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--border);padding-bottom:8px;">
+        <strong style="font-size:14px;">Harmonogram nagrywania i chmury R2</strong>
+        <button type="button" class="btn" id="btn-sched-close" style="padding:4px 10px;font-size:12px;">Zamknij</button>
+      </div>
+      <div class="toggles-row">
+        <label class="toggle-chip"><span>Harmonogram SD</span><input type="checkbox" id="sd_sched_enable"></label>
+        <label class="toggle-chip"><span>Harmonogram R2</span><input type="checkbox" id="r2_sched_enable"></label>
+      </div>
+      <div class="fields-grid">
+        <div>
+          <label class="field-label" for="sd_sched_days">Dni SD (Pn-Nd, 1/0)</label>
+          <input type="text" id="sd_sched_days" value="1111111" maxlength="7">
+        </div>
+        <div>
+          <label class="field-label" for="sd_sched_start">SD Od (HH:MM)</label>
+          <input type="text" id="sd_sched_start" value="00:00" maxlength="5">
+        </div>
+        <div>
+          <label class="field-label" for="sd_sched_end">SD Do (HH:MM)</label>
+          <input type="text" id="sd_sched_end" value="23:59" maxlength="5">
+        </div>
+        <div>
+          <label class="field-label" for="r2_sched_days">Dni R2 (Pn-Nd, 1/0)</label>
+          <input type="text" id="r2_sched_days" value="1111111" maxlength="7">
+        </div>
+        <div>
+          <label class="field-label" for="r2_sched_start">R2 Od (HH:MM)</label>
+          <input type="text" id="r2_sched_start" value="00:00" maxlength="5">
+        </div>
+        <div>
+          <label class="field-label" for="r2_sched_end">R2 Do (HH:MM)</label>
+          <input type="text" id="r2_sched_end" value="23:59" maxlength="5">
+        </div>
+      </div>
+      <div class="panel-footer" style="border-top:1px solid var(--border);padding-top:10px;">
+        <span class="save-status" id="status-sched">Zapisano i zastosowano</span>
+        <button type="button" class="btn btn-primary" data-save="status-sched">Zapisz harmonogram</button>
       </div>
     </div>
   </div>
@@ -1675,6 +1693,14 @@
         }).catch(function () {}).finally(function () { stBusy = false; });
       }
 
+      const schedBtn = document.getElementById('btn-sched-mgr');
+      const schedModal = document.getElementById('sched-modal');
+      const schedClose = document.getElementById('btn-sched-close');
+      if (schedBtn && schedModal && schedClose) {
+        schedBtn.addEventListener('click', function () { schedModal.hidden = false; });
+        schedClose.addEventListener('click', function () { schedModal.hidden = true; });
+        schedModal.addEventListener('click', function (e) { if (e.target === schedModal) schedModal.hidden = true; });
+      }
       const r2AdvBtn = document.getElementById('btn-r2-adv');
       const r2AdvBox = document.getElementById('r2-adv-box');
       if (r2AdvBtn && r2AdvBox) {
