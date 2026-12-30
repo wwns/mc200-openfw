@@ -65,7 +65,7 @@ for p in 42 43 49; do
 done
 echo 1 > /sys/class/gpio/gpio43/value 2>/dev/null
 echo 0 > /sys/class/gpio/gpio42/value 2>/dev/null
-echo 0 > /sys/class/gpio/gpio49/value 2>/dev/null
+echo 1 > /sys/class/gpio/gpio49/value 2>/dev/null
 
 [ -e /dev/mtdblock1 ] || mknod /dev/mtdblock1 b 31 1
 [ -e /dev/mtd1 ]      || mknod /dev/mtd1 c 90 2

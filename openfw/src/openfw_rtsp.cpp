@@ -63,8 +63,8 @@ static int g_vflip = 0;
 static int g_antiflicker = 50;
 static int g_night_mode = 2;    // 0=Day, 1=Night, 2=Auto
 static int g_ir_led_mode = 2;   // 0=Off, 1=On, 2=Auto
-static uint32_t g_night_ev_on = 200000;
-static uint32_t g_night_ev_off = 60000;
+static uint32_t g_night_ev_on = 85000;
+static uint32_t g_night_ev_off = 15000;
 static int g_effective_night = 0;
 static int g_effective_ir_led = 0;
 static int g_mic_enable = 1;
@@ -120,8 +120,14 @@ static void load_config(const char* path) {
         else if (strcmp(k, "antiflicker") == 0) g_antiflicker = atoi(v);
         else if (strcmp(k, "night_mode") == 0) g_night_mode = atoi(v);
         else if (strcmp(k, "ir_led_mode") == 0) g_ir_led_mode = atoi(v);
-        else if (strcmp(k, "night_ev_on") == 0) g_night_ev_on = (uint32_t)strtoul(v, nullptr, 10);
-        else if (strcmp(k, "night_ev_off") == 0) g_night_ev_off = (uint32_t)strtoul(v, nullptr, 10);
+        else if (strcmp(k, "night_ev_on") == 0) {
+            uint32_t nv = (uint32_t)strtoul(v, nullptr, 10);
+            g_night_ev_on = (nv == 200000 || nv == 0) ? 85000 : nv;
+        }
+        else if (strcmp(k, "night_ev_off") == 0) {
+            uint32_t nv = (uint32_t)strtoul(v, nullptr, 10);
+            g_night_ev_off = (nv == 60000 || nv == 0) ? 15000 : nv;
+        }
         else if (strcmp(k, "mic_enable") == 0) g_mic_enable = atoi(v) ? 1 : 0;
         else if (strcmp(k, "mic_vol") == 0) g_mic_vol = atoi(v);
         else if (strcmp(k, "spk_vol") == 0) g_spk_vol = atoi(v);
@@ -231,12 +237,16 @@ static void apply_night_hw(int night, int ir_led, uint32_t ev_val) {
     night = night ? 1 : 0;
     ir_led = (ir_led && !g_privacy_mode) ? 1 : 0;
     IMP_ISP_Tuning_SetISPRunningMode(night ? IMPISP_RUNNING_MODE_NIGHT : IMPISP_RUNNING_MODE_DAY);
+    IMP_ISP_Tuning_SetSaturation(night ? 0 : (unsigned char)g_saturation);
+    IMP_ISP_Tuning_SetTemperStrength(night ? 192 : 148);
+    IMP_ISP_Tuning_SetSinterStrength(night ? 180 : 136);
     int ic_fd = open("/dev/tmi8150b_ir_cut", O_WRONLY);
     if (ic_fd >= 0) {
         if (write(ic_fd, &night, sizeof(int)) < 0) {}
         close(ic_fd);
     }
-    set_gpio_out(49, ir_led);
+    // GPIO 49 is active-low on MC200: 0 = IR LEDs ON, 1 = IR LEDs OFF
+    set_gpio_out(49, ir_led ? 0 : 1);
     g_effective_night = night;
     g_effective_ir_led = ir_led;
     FILE* sf = fopen("/tmp/openfw_night_state", "w");
@@ -257,7 +267,7 @@ static void apply_isp_settings() {
     IMP_ISP_Tuning_SetISPRunningMode(g_effective_night ? IMPISP_RUNNING_MODE_NIGHT : IMPISP_RUNNING_MODE_DAY);
     IMP_ISP_Tuning_SetBrightness((unsigned char)g_brightness);
     IMP_ISP_Tuning_SetContrast((unsigned char)g_contrast);
-    IMP_ISP_Tuning_SetSaturation((unsigned char)g_saturation);
+    IMP_ISP_Tuning_SetSaturation(g_effective_night ? 0 : (unsigned char)g_saturation);
     IMP_ISP_Tuning_SetSharpness((unsigned char)g_sharpness);
     IMP_ISP_Tuning_SetISPHflip(g_hflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
     IMP_ISP_Tuning_SetISPVflip(g_vflip ? IMPISP_TUNING_OPS_MODE_ENABLE : IMPISP_TUNING_OPS_MODE_DISABLE);
@@ -830,6 +840,7 @@ static void* jpeg_thread_fn(void*) {
     int debounce_cnt = 0;
     int pending_night = -1;
     uint32_t last_ev = 0;
+    time_t last_night_switch = 0;
 
     // Apply initial Day/Night + IR LED state
     if (g_night_mode == 0 || g_night_mode == 1) {
@@ -849,11 +860,19 @@ static void* jpeg_thread_fn(void*) {
                 unlink("/tmp/openfw_night");
             }
             if (g_night_mode == 0 || g_night_mode == 1) {
-                apply_night_hw(g_night_mode, compute_ir_led(g_night_mode), last_ev);
+                int want_ir = compute_ir_led(g_night_mode);
+                if (g_effective_night != g_night_mode || g_effective_ir_led != want_ir) {
+                    apply_night_hw(g_night_mode, want_ir, last_ev);
+                    last_night_switch = time(nullptr);
+                }
                 debounce_cnt = 0;
                 pending_night = -1;
             } else {
-                apply_night_hw(g_effective_night, compute_ir_led(g_effective_night), last_ev);
+                int want_ir = (compute_ir_led(g_effective_night) && !g_privacy_mode) ? 1 : 0;
+                if (g_effective_ir_led != want_ir) {
+                    set_gpio_out(49, want_ir ? 0 : 1);
+                    g_effective_ir_led = want_ir;
+                }
             }
             apply_isp_settings();
             g_ivs_reload = true;
@@ -872,19 +891,21 @@ static void* jpeg_thread_fn(void*) {
             memset(&ev, 0, sizeof(ev));
             if (IMP_ISP_Tuning_GetEVAttr(&ev) == 0) {
                 last_ev = ev.ev;
-                if (g_night_mode == 2) {
+                if (g_night_mode == 2 && !g_privacy_mode) {
                     int want_night = g_effective_night;
                     if (!g_effective_night && ev.ev >= g_night_ev_on) want_night = 1;
                     else if (g_effective_night && ev.ev <= g_night_ev_off) want_night = 0;
 
-                    if (want_night != g_effective_night) {
+                    time_t now_sw = time(nullptr);
+                    if (want_night != g_effective_night && (now_sw - last_night_switch) >= 20) {
                         if (pending_night == want_night) debounce_cnt++;
                         else { pending_night = want_night; debounce_cnt = 1; }
-                        if (debounce_cnt >= 3) { // ~6s stable
+                        if (debounce_cnt >= 5) { // ~10s stable + 20s cooldown
                             printf("[openfw_rtsp] Auto Day/Night -> %s (ev=%u)\n",
                                    want_night ? "NIGHT" : "DAY", ev.ev);
                             fflush(stdout);
                             apply_night_hw(want_night, compute_ir_led(want_night), ev.ev);
+                            last_night_switch = now_sw;
                             debounce_cnt = 0;
                             pending_night = -1;
                         }
@@ -1467,7 +1488,7 @@ static void* ivs_thread_fn(void*) {
                 auto_siren_active = false;
                 set_gpio_out(42, 0);
                 set_gpio_out(43, 0);
-                set_gpio_out(49, 0);
+                set_gpio_out(49, 1);
                 g_effective_ir_led = 0;
                 ptz_abs_frac(ptz_fd, 0, 178, 340, 440, 1);
                 ptz_abs_frac(ptz_fd, 1, 0, 70, 440, 1);
@@ -1476,7 +1497,7 @@ static void* ivs_thread_fn(void*) {
                 set_gpio_out(42, 1);
                 set_gpio_out(43, 0);
                 int want_ir = compute_ir_led(g_effective_night);
-                set_gpio_out(49, want_ir);
+                set_gpio_out(49, want_ir ? 0 : 1);
                 g_effective_ir_led = want_ir;
                 int resume_p = has_pre_privacy ? pre_privacy_pan : 178;
                 int resume_t = has_pre_privacy ? pre_privacy_tilt : 35;

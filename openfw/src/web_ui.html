@@ -1401,10 +1401,16 @@
         tmp.onerror = function () { URL.revokeObjectURL(url); streamBusy = false; };
         tmp.src = url;
       }
+      function fmtLocalNow() {
+        const d = new Date();
+        const p2 = function (n) { return String(n).padStart(2, '0'); };
+        return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' +
+               p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+      }
       function startStream() {
         stopStream();
         if (!previewOn) return;
-        hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        hudTimestamp.textContent = fmtLocalNow();
         if (!window.ReadableStream || !window.fetch) {
           camImg.src = '/stream.mjpg?t=' + Date.now();
           return;
@@ -1455,7 +1461,7 @@
         if (previewOn) startStream();
         else {
           camImg.src = '/snap.jpg?t=' + Date.now();
-          hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+          hudTimestamp.textContent = fmtLocalNow();
         }
       }
       btnRefresh.addEventListener('click', snap);
@@ -1470,7 +1476,7 @@
       });
       startStream();
       setInterval(function () {
-        if (previewOn) hudTimestamp.textContent = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        if (previewOn) hudTimestamp.textContent = fmtLocalNow();
       }, 1000);
 
       // Mode quick buttons

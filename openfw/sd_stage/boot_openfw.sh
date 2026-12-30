@@ -14,7 +14,7 @@ for p in 42 43 49; do
 done
 echo 1 > /sys/class/gpio/gpio43/value 2>/dev/null
 echo 0 > /sys/class/gpio/gpio42/value 2>/dev/null
-echo 0 > /sys/class/gpio/gpio49/value 2>/dev/null
+echo 1 > /sys/class/gpio/gpio49/value 2>/dev/null
 
 [ -e /dev/watchdog ] || mknod /dev/watchdog c 10 130
 printf "V" > /dev/watchdog 2>/dev/null
