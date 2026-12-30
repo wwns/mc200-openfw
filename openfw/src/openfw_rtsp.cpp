@@ -841,6 +841,8 @@ static void* jpeg_thread_fn(void*) {
     int pending_night = -1;
     uint32_t last_ev = 0;
     time_t last_night_switch = 0;
+    time_t last_ir_probe = 0;
+    bool ir_probe_active = false;
 
     // Apply initial Day/Night + IR LED state
     if (g_night_mode == 0 || g_night_mode == 1) {
@@ -852,6 +854,7 @@ static void* jpeg_thread_fn(void*) {
     while (g_running) {
         if (g_reload_req) {
             g_reload_req = false;
+            ir_probe_active = false;
             load_config("/tmp/sd/openfw.conf");
             FILE* nf = fopen("/tmp/openfw_night", "r");
             if (nf) {
@@ -892,48 +895,65 @@ static void* jpeg_thread_fn(void*) {
             if (IMP_ISP_Tuning_GetEVAttr(&ev) == 0) {
                 last_ev = ev.ev;
                 if (g_night_mode == 2 && !g_privacy_mode) {
-                    int want_night = g_effective_night;
-                    if (!g_effective_night && ev.ev >= g_night_ev_on) {
-                        want_night = 1;
-                    } else if (g_effective_night && ev.ev <= g_night_ev_off) {
-                        bool allow_day = true;
-                        if (g_effective_ir_led) {
-                            IMPISPWB wb;
-                            memset(&wb, 0, sizeof(wb));
-                            if (IMP_ISP_Tuning_GetWB_GOL_Statis(&wb) == 0 && (wb.rgain > 0 || wb.bgain > 0)) {
-                                double r = wb.rgain / 256.0;
-                                double b = wb.bgain / 256.0;
-                                double nat = ((b - 0.989534) * 0.429411 + (r - 0.974310) * 0.152643) / 0.207706;
-                                if (nat < 0.08) allow_day = false;
-                            }
-                        }
-                        if (allow_day) want_night = 0;
-                    }
-
                     time_t now_sw = time(nullptr);
-                    if (want_night != g_effective_night && (now_sw - last_night_switch) >= 20) {
-                        if (pending_night == want_night) debounce_cnt++;
-                        else { pending_night = want_night; debounce_cnt = 1; }
-                        if (debounce_cnt >= 5) { // ~10s stable + 20s cooldown
-                            printf("[openfw_rtsp] Auto Day/Night -> %s (ev=%u)\n",
-                                   want_night ? "NIGHT" : "DAY", ev.ev);
-                            fflush(stdout);
-                            apply_night_hw(want_night, compute_ir_led(want_night), ev.ev);
-                            last_night_switch = now_sw;
-                            debounce_cnt = 0;
-                            pending_night = -1;
-                        }
-                    } else {
+                    if (ir_probe_active) {
+                        ir_probe_active = false;
+                        last_ir_probe = now_sw;
                         debounce_cnt = 0;
                         pending_night = -1;
-                        FILE* sf = fopen("/tmp/openfw_night_state", "w");
-                        if (sf) {
-                            fprintf(sf, "night=%d ir_led=%d ev=%u mode=%d ir_mode=%d\n",
-                                    g_effective_night, g_effective_ir_led, last_ev, g_night_mode, g_ir_led_mode);
-                            fclose(sf);
+                        if (g_effective_night && ev.ev <= g_night_ev_off) {
+                            printf("[openfw_rtsp] Auto Day/Night -> DAY (ev_no_ir=%u)\n", ev.ev);
+                            fflush(stdout);
+                            apply_night_hw(0, compute_ir_led(0), ev.ev);
+                            last_night_switch = now_sw;
+                        } else {
+                            int want_ir = compute_ir_led(g_effective_night);
+                            set_gpio_out(49, want_ir ? 0 : 1);
+                            g_effective_ir_led = want_ir;
+                            printf("[openfw_rtsp] Auto IR-probe stayed NIGHT (ev_no_ir=%u)\n", ev.ev);
+                            fflush(stdout);
+                        }
+                    } else {
+                        int want_night = g_effective_night;
+                        if (!g_effective_night && ev.ev >= g_night_ev_on) {
+                            want_night = 1;
+                        } else if (g_effective_night && ev.ev <= g_night_ev_off) {
+                            if (!g_effective_ir_led || ((now_sw - last_ir_probe) >= 120 && (now_sw - last_night_switch) >= 20)) {
+                                want_night = 0;
+                            }
+                        }
+
+                        if (want_night != g_effective_night && (now_sw - last_night_switch) >= 20) {
+                            if (pending_night == want_night) debounce_cnt++;
+                            else { pending_night = want_night; debounce_cnt = 1; }
+                            if (debounce_cnt >= 5) { // ~10s stable + 20s cooldown
+                                if (want_night == 0 && g_effective_night == 1 && g_effective_ir_led == 1) {
+                                    // Silently turn off IR LEDs for 1 tick (2s) before touching IR-Cut
+                                    set_gpio_out(49, 1);
+                                    ir_probe_active = true;
+                                } else {
+                                    printf("[openfw_rtsp] Auto Day/Night -> %s (ev=%u)\n",
+                                           want_night ? "NIGHT" : "DAY", ev.ev);
+                                    fflush(stdout);
+                                    apply_night_hw(want_night, compute_ir_led(want_night), ev.ev);
+                                    last_night_switch = now_sw;
+                                }
+                                debounce_cnt = 0;
+                                pending_night = -1;
+                            }
+                        } else {
+                            debounce_cnt = 0;
+                            pending_night = -1;
+                            FILE* sf = fopen("/tmp/openfw_night_state", "w");
+                            if (sf) {
+                                fprintf(sf, "night=%d ir_led=%d ev=%u mode=%d ir_mode=%d\n",
+                                        g_effective_night, g_effective_ir_led, last_ev, g_night_mode, g_ir_led_mode);
+                                fclose(sf);
+                            }
                         }
                     }
                 } else {
+                    ir_probe_active = false;
                     FILE* sf = fopen("/tmp/openfw_night_state", "w");
                     if (sf) {
                         fprintf(sf, "night=%d ir_led=%d ev=%u mode=%d ir_mode=%d\n",
