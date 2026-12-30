@@ -813,7 +813,6 @@
 
           <div class="video-canvas" id="video-canvas" style="touch-action:none;cursor:grab;">
             <img id="cam" alt="Podgląd na żywo" style="width:100%;height:100%;object-fit:contain;display:block;transform-origin:center center;user-select:none;-webkit-user-drag:none;">
-            <div id="zone-box-1" hidden style="position:absolute;border:2px solid #38bdf8;background:rgba(56,189,248,0.14);pointer-events:none;z-index:10;color:#38bdf8;font-size:11px;font-weight:700;padding:2px 5px;">Strefa ruchu</div>
           </div>
 
           <div class="paused-banner" id="paused-banner" hidden>
@@ -983,7 +982,6 @@
               <label class="toggle-chip"><span>Śledzenie celu (PTZ)</span><input type="checkbox" id="target_track"></label>
               <label class="toggle-chip"><span>Patrol PTZ</span><input type="checkbox" id="patrol_enable"></label>
               <label class="toggle-chip"><span>Syrena przy ruchu</span><input type="checkbox" id="motion_siren"></label>
-              <label class="toggle-chip"><span>Pokaż strefę</span><input type="checkbox" id="show_zone" checked></label>
             </div>
             <div class="sliders-grid">
               <div class="control-row" style="grid-column:1 / -1;">
@@ -992,22 +990,6 @@
               </div>
             </div>
             <div class="fields-grid">
-              <div>
-                <label class="field-label" for="mz_x1">Ruch X1 (%)</label>
-                <input type="number" id="mz_x1" value="0" min="0" max="95">
-              </div>
-              <div>
-                <label class="field-label" for="mz_y1">Ruch Y1 (%)</label>
-                <input type="number" id="mz_y1" value="0" min="0" max="95">
-              </div>
-              <div>
-                <label class="field-label" for="mz_x2">Ruch X2 (%)</label>
-                <input type="number" id="mz_x2" value="100" min="5" max="100">
-              </div>
-              <div>
-                <label class="field-label" for="mz_y2">Ruch Y2 (%)</label>
-                <input type="number" id="mz_y2" value="100" min="5" max="100">
-              </div>
               <div style="grid-column:1 / -1;">
                 <label class="field-label" for="patrol_cnt">Punkty patrolu PTZ (Pan,Tilt)</label>
                 <select id="patrol_cnt">
@@ -1035,7 +1017,6 @@
               </div>
             </div>
             <div class="panel-footer">
-              <button type="button" class="btn" id="btn-full-zone">Cały kadr</button>
               <span class="save-status" id="status-ivs">Zapisano i zastosowano</span>
               <button type="button" class="btn btn-primary" data-save="status-ivs">Zapisz i zastosuj</button>
             </div>
@@ -1286,9 +1267,8 @@
                     'r2_prefix', 'r2_endpoint', 'r2_bucket', 'r2_access_key', 'r2_secret_key', 'r2_snap_interval_sec',
                     'tunnel_enable', 'tunnel_url', 'tunnel_token'];
 
-      // Digital Zoom + Drag-to-Pan + Touch/Mouse Zone Drawing
+      // Digital Zoom + Drag-to-Pan
       let zm = 1, px = 0, py = 0, drag = false, sx = 0, sy = 0;
-      let zdraw = false, zx0 = 0, zy0 = 0;
       function applyZoom(val) {
         zm = Math.max(1, Math.min(9, parseFloat(val) || 1));
         if (zm <= 1) { zm = 1; px = 0; py = 0; }
@@ -1299,54 +1279,28 @@
         zoomLabel.textContent = 'Zoom: ' + zm.toFixed(1) + 'x';
         zoomSlider.value = String(zm);
         camImg.style.transform = 'translate(' + px + 'px,' + py + 'px) scale(' + zm + ')';
-        videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
+        videoCanvas.style.cursor = 'grab';
       }
       zoomSlider.addEventListener('input', function () { applyZoom(this.value); });
       btnZoomReset.addEventListener('click', function () { px = 0; py = 0; applyZoom(1); });
       videoCanvas.addEventListener('wheel', function (e) { e.preventDefault(); applyZoom(zm + (e.deltaY < 0 ? 0.5 : -0.5)); }, { passive: false });
-      function ptPct(e) {
-        const r = videoCanvas.getBoundingClientRect();
-        return {
-          x: Math.max(0, Math.min(100, Math.round(((e.clientX - r.left) / r.width) * 100))),
-          y: Math.max(0, Math.min(100, Math.round(((e.clientY - r.top) / r.height) * 100)))
-        };
-      }
       videoCanvas.addEventListener('pointerdown', function (e) {
-        if (activeTab === 'ivs' && zm <= 1) {
-          const p = ptPct(e);
-          zdraw = true; zx0 = p.x; zy0 = p.y;
-          showZoneChk.checked = true;
-          videoCanvas.setPointerCapture(e.pointerId);
-          return;
-        }
         if (zm <= 1) return;
         drag = true; sx = e.clientX - px; sy = e.clientY - py;
         videoCanvas.style.cursor = 'grabbing';
         videoCanvas.setPointerCapture(e.pointerId);
       });
       videoCanvas.addEventListener('pointermove', function (e) {
-        if (zdraw) {
-          const p = ptPct(e);
-          const x1 = Math.min(zx0, p.x), y1 = Math.min(zy0, p.y);
-          const x2 = Math.max(x1 + 5, Math.min(100, Math.max(zx0, p.x)));
-          const y2 = Math.max(y1 + 5, Math.min(100, Math.max(zy0, p.y)));
-          document.getElementById('mz_x1').value = x1;
-          document.getElementById('mz_y1').value = y1;
-          document.getElementById('mz_x2').value = x2;
-          document.getElementById('mz_y2').value = y2;
-          updateZoneBox(true);
-          return;
-        }
         if (!drag) return;
         px = e.clientX - sx; py = e.clientY - sy; applyZoom(zm);
       });
       videoCanvas.addEventListener('pointerup', function () {
-        zdraw = false; drag = false;
-        videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
+        drag = false;
+        videoCanvas.style.cursor = 'grab';
       });
       videoCanvas.addEventListener('pointercancel', function () {
-        zdraw = false; drag = false;
-        videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
+        drag = false;
+        videoCanvas.style.cursor = 'grab';
       });
 
       // Smooth Double-Buffered Live MJPEG Stream (/stream.mjpg) — zero black/partial frames
@@ -1479,7 +1433,6 @@
           liveDot.classList.toggle('off', !previewOn);
           if (previewOn && !camImg.getAttribute('src')) startStream();
         }
-        updateZoneBox(false);
       }
       btnPrivacy.addEventListener('click', function () {
         privacyOn = !privacyOn;
@@ -1498,7 +1451,6 @@
             curPan = j.pan;
             curTilt = j.tilt;
             ptzReadout.textContent = 'PAN ' + Math.round(curPan) + '° / TILT ' + Math.round(curTilt) + '°';
-            updateZoneBox(false);
           }
           if (j.privacy !== undefined && !!j.privacy !== privacyOn) {
             privacyOn = !!j.privacy;
@@ -1530,65 +1482,19 @@
         });
       });
 
-      // Tabs & Static 2D Zone overlay
+      // Tabs & PTZ Patrol capture
       const tabBtns = document.querySelectorAll('.tab-btn');
       const panelCam = document.getElementById('panel-cam');
       const panelIvs = document.getElementById('panel-ivs');
       const panelR2 = document.getElementById('panel-r2');
-      const motionBox = document.getElementById('zone-box-1');
-      const showZoneChk = document.getElementById('show_zone');
-      let motionZone = [0, 0, 100, 100];
       let curPan = 178, curTilt = 14;
       let activeTab = 'cam';
 
-      function syncInputsFromZone() {
-        document.getElementById('mz_x1').value = motionZone[0];
-        document.getElementById('mz_y1').value = motionZone[1];
-        document.getElementById('mz_x2').value = motionZone[2];
-        document.getElementById('mz_y2').value = motionZone[3];
-      }
-
-      function readRect(pfx, def) {
-        const x1 = Math.max(0, Math.min(95, parseInt(document.getElementById(pfx + 'x1').value, 10) || 0));
-        const y1 = Math.max(0, Math.min(95, parseInt(document.getElementById(pfx + 'y1').value, 10) || 0));
-        const x2 = Math.max(x1 + 5, Math.min(100, parseInt(document.getElementById(pfx + 'x2').value, 10) || def[2]));
-        const y2 = Math.max(y1 + 5, Math.min(100, parseInt(document.getElementById(pfx + 'y2').value, 10) || def[3]));
-        return [x1, y1, x2, y2];
-      }
-
-      function placeBox(b, z, visible) {
-        b.style.transition = 'none';
-        b.style.left = z[0] + '%';
-        b.style.top = z[1] + '%';
-        b.style.width = (z[2] - z[0]) + '%';
-        b.style.height = (z[3] - z[1]) + '%';
-        b.hidden = !visible;
-      }
-
-      function updateZoneBox(fromInput) {
-        if (fromInput === true) {
-          motionZone = readRect('mz_', [0, 0, 100, 100]);
-        }
-        const vis = (!privacyOn && activeTab === 'ivs' && showZoneChk.checked);
-        placeBox(motionBox, motionZone, vis);
-      }
-
-      ['mz_x1', 'mz_y1', 'mz_x2', 'mz_y2'].forEach(function (id) {
-        document.getElementById(id).addEventListener('input', function () { updateZoneBox(true); });
-      });
-      showZoneChk.addEventListener('change', function () { updateZoneBox(false); });
       document.querySelectorAll('[data-ptz-cap]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           const inp = document.getElementById(this.getAttribute('data-ptz-cap'));
           if (inp) inp.value = Math.round(curPan) + ',' + Math.round(curTilt);
         });
-      });
-      document.getElementById('btn-full-zone').addEventListener('click', function () {
-        document.getElementById('mz_x1').value = 0;
-        document.getElementById('mz_y1').value = 0;
-        document.getElementById('mz_x2').value = 100;
-        document.getElementById('mz_y2').value = 100;
-        updateZoneBox(true);
       });
 
       tabBtns.forEach(function (btn) {
@@ -1604,8 +1510,6 @@
           panelIvs.hidden = activeTab !== 'ivs';
           panelR2.hidden = activeTab !== 'r2';
           if (activeTab === 'r2') loadRecs();
-          videoCanvas.style.cursor = (activeTab === 'ivs' && zm <= 1) ? 'crosshair' : 'grab';
-          updateZoneBox(false);
         });
       });
 
@@ -1626,12 +1530,6 @@
             const bind = el.getAttribute('data-bind');
             if (bind && document.getElementById(bind)) document.getElementById(bind).textContent = el.value;
           });
-          if (c.motion_zone) {
-            const parts = String(c.motion_zone).split(',');
-            if (parts.length >= 4) motionZone = parts.slice(0, 4).map(Number);
-          }
-          syncInputsFromZone();
-          updateZoneBox(false);
           updateModeBtns(String(c.night_mode || '2'));
           privacyOn = (String(c.privacy_mode || '0') === '1');
           updatePrivacyBtn();
@@ -1652,7 +1550,7 @@
         });
         p.set('privacy_mode', privacyOn ? '1' : '0');
         p.set('motion_zone_cnt', '1');
-        p.set('motion_zone', motionZone.join(',') + ',' + curPan + ',' + curTilt);
+        p.set('motion_zone', '0,0,100,100,' + curPan + ',' + curTilt);
         return fetch('/api/set?' + p.toString()).then(r => r.json()).then(j => {
           const el = document.getElementById(statusId || 'status-cam');
           if (el) {
@@ -1714,7 +1612,6 @@
             curPan = j.pan;
             curTilt = j.tilt;
             ptzReadout.textContent = 'PAN ' + Math.round(curPan) + '° / TILT ' + Math.round(curTilt) + '°';
-            updateZoneBox(false);
           }
           if (j.privacy !== undefined && !!j.privacy !== privacyOn) {
             privacyOn = !!j.privacy;

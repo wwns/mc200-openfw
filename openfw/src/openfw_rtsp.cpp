@@ -329,51 +329,26 @@ static void build_ivs_param_at(StockMoveParam* p, int /*cur_pan*/, int /*cur_til
     p->frameInfo.width = 640;
     p->frameInfo.height = 360;
     int idx = 0;
-    for (int z = 0; z < g_mz_cnt && z < 3; ++z) {
-        int p1x = g_mz[z][0];
-        int p1y = g_mz[z][1];
-        int p2x = g_mz[z][2];
-        int p2y = g_mz[z][3];
-        if (p1x < 0) p1x = 0; if (p1y < 0) p1y = 0;
-        if (p2x > 100) p2x = 100; if (p2y > 100) p2y = 100;
-        int x1 = (p1x * 640) / 100;
-        int y1 = (p1y * 360) / 100;
-        int x2 = (p2x * 640) / 100;
-        int y2 = (p2y * 360) / 100;
-        if (x2 - x1 < 32) { x2 = x1 + 32; if (x2 >= 640) { x2 = 639; x1 = x2 - 32; } }
-        if (y2 - y1 < 24) { y2 = y1 + 24; if (y2 >= 360) { y2 = 359; y1 = y2 - 24; } }
-        if (x2 >= 640) x2 = 639;
-        if (y2 >= 360) y2 = 359;
-        int w = x2 - x1;
-        int h = y2 - y1;
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 4; ++c) {
-                int rx1 = x1 + (c * w) / 4;
-                int ry1 = y1 + (r * h) / 3;
-                int rx2 = x1 + ((c + 1) * w) / 4;
-                int ry2 = y1 + ((r + 1) * h) / 3;
-                if (rx2 >= 640) rx2 = 639;
-                if (ry2 >= 360) ry2 = 359;
-                p->sense[idx] = g_motion_sense;
-                p->roiRect[idx].p0.x = rx1;
-                p->roiRect[idx].p0.y = ry1;
-                p->roiRect[idx].p1.x = rx2;
-                p->roiRect[idx].p1.y = ry2;
-                g_roi_cx[idx] = ((rx1 + rx2) * 0.5) / 640.0;
-                g_roi_cy[idx] = ((ry1 + ry2) * 0.5) / 360.0;
-                idx++;
-            }
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            int rx1 = (c * 640) / 4;
+            int ry1 = (r * 360) / 3;
+            int rx2 = ((c + 1) * 640) / 4;
+            int ry2 = ((r + 1) * 360) / 3;
+            if (rx2 >= 640) rx2 = 639;
+            if (ry2 >= 360) ry2 = 359;
+            p->sense[idx] = g_motion_sense;
+            p->roiRect[idx].p0.x = rx1;
+            p->roiRect[idx].p0.y = ry1;
+            p->roiRect[idx].p1.x = rx2;
+            p->roiRect[idx].p1.y = ry2;
+            g_roi_cx[idx] = ((rx1 + rx2) * 0.5) / 640.0;
+            g_roi_cy[idx] = ((ry1 + ry2) * 0.5) / 360.0;
+            idx++;
         }
     }
     g_ivs_active_rois = idx;
-    if (idx == 0) {
-        p->roiRectCnt = 1;
-        p->sense[0] = g_motion_sense > 0 ? g_motion_sense : 1;
-        p->roiRect[0].p0.x = 0; p->roiRect[0].p0.y = 0;
-        p->roiRect[0].p1.x = 48; p->roiRect[0].p1.y = 36;
-    } else {
-        p->roiRectCnt = idx;
-    }
+    p->roiRectCnt = idx;
 }
 
 static void build_ivs_param(StockMoveParam* p) {
