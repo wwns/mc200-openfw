@@ -711,6 +711,8 @@ const HTML_UI = `<!doctype html>
     .live-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
     .live-hud { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; line-height: 16px; }
     .live-fs-tools { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; gap: 8px; }
+    .live-stage.is-fs .live-hud { top: 5mm; left: 5mm; }
+    .live-stage.is-fs .live-fs-tools { top: 5mm; right: 5mm; }
     .live-fs-btn { background: rgba(11,15,23,0.78); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; line-height: 16px; cursor: pointer; font-weight: 600; }
     .live-priv { display: none; position: relative; z-index: 2; text-align: center; color: var(--muted); font-size: 14px; padding: 20px; }
     .ptz-bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
