@@ -709,10 +709,9 @@ const HTML_UI = `<!doctype html>
     .live-stage.is-fs { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-height: none; aspect-ratio: auto; border-radius: 0; border: none; background: #000; z-index: 90; }
     .live-stage.is-fs img { object-fit: cover; }
     .live-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
-    .live-hud { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+    .live-hud { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; line-height: 16px; }
     .live-fs-tools { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; gap: 8px; }
-    .live-stage.is-fs .live-fs-tools { top: 15mm; right: 15mm; }
-    .live-fs-btn { background: rgba(11,15,23,0.78); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-weight: 600; }
+    .live-fs-btn { background: rgba(11,15,23,0.78); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; line-height: 16px; cursor: pointer; font-weight: 600; }
     .live-priv { display: none; position: relative; z-index: 2; text-align: center; color: var(--muted); font-size: 14px; padding: 20px; }
     .ptz-bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
     .ptz-pad { display: grid; grid-template-columns: repeat(3, minmax(76px, 96px)); gap: 8px; justify-content: center; }
