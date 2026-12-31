@@ -1124,7 +1124,7 @@ static int init_imp() {
     fs1.pixFmt = PIX_FMT_NV12;
     fs1.outFrmRateNum = 10;
     fs1.outFrmRateDen = 1;
-    fs1.nrVBs = 1;
+    fs1.nrVBs = 2;
     fs1.type = FS_PHY_CHANNEL;
     fs1.picWidth = 1280;
     fs1.picHeight = 720;
