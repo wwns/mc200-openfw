@@ -707,7 +707,7 @@ const HTML_UI = `<!doctype html>
     .live-box { display: grid; gap: 12px; }
     .live-stage { width: 100%; aspect-ratio: 16/9; max-height: 70vh; background: #05080d; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; position: relative; }
     .live-stage.is-fs { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-height: none; aspect-ratio: auto; border-radius: 0; border: none; background: #000; z-index: 90; }
-    .live-stage.fill img { object-fit: cover; }
+    .live-stage.is-fs img { object-fit: cover; }
     .live-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
     .live-hud { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
     .live-fs-tools { position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; gap: 8px; }
@@ -786,7 +786,6 @@ const HTML_UI = `<!doctype html>
       <div class="live-stage" id="live-stage">
         <div class="live-hud" id="live-hud">Tunel: łączenie...</div>
         <div class="live-fs-tools">
-          <button type="button" class="live-fs-btn" id="btn-live-fill" style="display:none;">⤢ Dopasuj</button>
           <button type="button" class="live-fs-btn" id="btn-live-fs">⛶ Pełny ekran</button>
         </div>
         <div class="live-priv" id="live-priv">Tryb prywatny aktywny — kamera zaparkowana, podgląd wyłączony.</div>
@@ -995,16 +994,9 @@ const HTML_UI = `<!doctype html>
 
     const liveStage = document.getElementById('live-stage');
     const btnLiveFs = document.getElementById('btn-live-fs');
-    const btnLiveFill = document.getElementById('btn-live-fill');
     function updateFsBtn(active) {
       btnLiveFs.textContent = active ? '✕ Wyjdź' : '⛶ Pełny ekran';
-      btnLiveFill.style.display = (active && !liveStage.classList.contains('fill')) ? 'inline-block' : 'none';
-      if (!active) { liveStage.classList.remove('fill'); }
     }
-    btnLiveFill.onclick = () => {
-      liveStage.classList.add('fill');
-      btnLiveFill.style.display = 'none';
-    };
     btnLiveFs.onclick = () => {
       const on = liveStage.classList.toggle('is-fs');
       updateFsBtn(on);
