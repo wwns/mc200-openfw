@@ -1595,9 +1595,32 @@ static void* ivs_thread_fn(void*) {
         if (IMP_IVS_PollingResult(0, 150) == 0 && IMP_IVS_GetResult(0, (void**)&out) == 0 && out) {
             int roi_cnt = g_ivs_active_rois;
             if (roi_cnt > 36) roi_cnt = 36;
+            static bool was_ptz_busy = false;
+            bool ext_ptz_busy = (access("/tmp/openfw_ptz_busy", F_OK) == 0);
+            if (!ext_ptz_busy) {
+                FILE* uf = fopen("/tmp/openfw_ptz_until", "r");
+                if (uf) {
+                    long long u_ms = 0;
+                    if (fscanf(uf, "%lld", &u_ms) == 1 && (int64_t)u_ms > ignore_until_ms) {
+                        ignore_until_ms = (int64_t)u_ms;
+                    }
+                    fclose(uf);
+                    unlink("/tmp/openfw_ptz_until");
+                }
+            }
+            if (ext_ptz_busy) {
+                was_ptz_busy = true;
+                ignore_until_ms = tms + 1200;
+            } else if (was_ptz_busy) {
+                was_ptz_busy = false;
+                IMP_IVS_ReleaseResult(0, (void*)out);
+                ivs_flush_frames(5);
+                ignore_until_ms = now_ms() + 1200;
+                continue;
+            }
             int hits = 0;
             double sum_x = 0.0, sum_y = 0.0;
-            if (tms >= ignore_until_ms) {
+            if (tms >= ignore_until_ms && pan_dir == 0 && tilt_dir == 0) {
                 for (int i = 0; i < roi_cnt; ++i) {
                     if (out->retRoi[i]) {
                         hits++;
@@ -1652,7 +1675,8 @@ static void* ivs_thread_fn(void*) {
                     } else if (pan_dir != 0) {
                         ptz_stop(ptz_fd, 0);
                         pan_dir = 0;
-                        ignore_until_ms = tms + 220;
+                        ivs_flush_frames(4);
+                        ignore_until_ms = now_ms() + 600;
                     }
 
                     if (want_tilt != 0) {
@@ -1665,13 +1689,14 @@ static void* ivs_thread_fn(void*) {
                     } else if (tilt_dir != 0) {
                         ptz_stop(ptz_fd, 1);
                         tilt_dir = 0;
-                        ignore_until_ms = tms + 220;
+                        ivs_flush_frames(4);
+                        ignore_until_ms = now_ms() + 600;
                     }
                 }
             }
         }
-        if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ignore_until_ms = tms + 220; }
-        if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ignore_until_ms = tms + 220; }
+        if (pan_dir != 0 && tms >= pan_stop_ms) { ptz_stop(ptz_fd, 0); pan_dir = 0; ivs_flush_frames(4); ignore_until_ms = now_ms() + 600; }
+        if (tilt_dir != 0 && tms >= tilt_stop_ms) { ptz_stop(ptz_fd, 1); tilt_dir = 0; ivs_flush_frames(4); ignore_until_ms = now_ms() + 600; }
 
         if (!g_target_track) tt_has_home = false;
         if (tt_has_home && pan_dir == 0 && tilt_dir == 0 && (now - tt_last_track_ts) >= 30) {

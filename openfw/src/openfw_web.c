@@ -1202,7 +1202,15 @@ static void handle_client(int cfd) {
         }
         send_resp(cfd, "200 OK", "application/json", "{\"ok\":true}", 11);
         close(cfd);
+        FILE *bf = fopen("/tmp/openfw_ptz_busy", "w");
+        if (bf) { fprintf(bf, "1\n"); fclose(bf); }
         int rc = system(cmd);
+        struct timespec pts;
+        clock_gettime(CLOCK_MONOTONIC, &pts);
+        long long until_ms = (long long)pts.tv_sec * 1000LL + pts.tv_nsec / 1000000LL + 1500LL;
+        FILE *uf = fopen("/tmp/openfw_ptz_until", "w");
+        if (uf) { fprintf(uf, "%lld\n", until_ms); fclose(uf); }
+        unlink("/tmp/openfw_ptz_busy");
         fprintf(stderr, "[ptz] cmd='%s' rc=%d\n", cmd, rc);
         fflush(stderr);
         return;

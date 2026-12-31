@@ -1064,6 +1064,8 @@
               </div>
             </div>
 
+            <button type="button" class="btn" id="btn-only-motion" style="width:100%;margin-bottom:10px;justify-content:center;font-weight:600;">⚡ Tryb: Tylko Ruch (blokuje harmonogramy)</button>
+
             <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px;">1. Nagrywanie lokalne (SD)</div>
             <div class="fields-grid">
               <div>
@@ -1174,41 +1176,85 @@
   </div>
 
   <div id="sched-modal" hidden style="position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:65;display:flex;align-items:center;justify-content:center;padding:12px;">
-    <div class="card" style="width:100%;max-width:520px;display:flex;flex-direction:column;gap:12px;padding:16px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-lg);">
+    <div class="card" style="width:100%;max-width:560px;max-height:92vh;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:16px;background:var(--bg-panel);border:1px solid var(--border-strong);border-radius:var(--radius-lg);">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid var(--border);padding-bottom:8px;">
-        <strong style="font-size:14px;">Harmonogram nagrywania i chmury R2</strong>
+        <strong style="font-size:14px;">Harmonogram nagrywania (SD i R2)</strong>
         <button type="button" class="btn" id="btn-sched-close" style="padding:4px 10px;font-size:12px;">Zamknij</button>
       </div>
-      <div class="toggles-row">
-        <label class="toggle-chip"><span>Harmonogram SD</span><input type="checkbox" id="sd_sched_enable"></label>
-        <label class="toggle-chip"><span>Harmonogram R2</span><input type="checkbox" id="r2_sched_enable"></label>
+      <div id="sched-lock-note" hidden style="background:var(--warning-dim);border:1px solid var(--warning);color:#fde68a;border-radius:var(--radius-sm);padding:8px 10px;font-size:12px;">
+        Aktywny jest tryb <strong>Tylko Ruch</strong> — harmonogramy są wyłączone. Zapisanie włączonego harmonogramu przełączy tryb na harmonogramowy.
       </div>
-      <div class="fields-grid">
-        <div>
-          <label class="field-label" for="sd_sched_days">Dni SD (Pn-Nd, 1/0)</label>
-          <input type="text" id="sd_sched_days" value="1111111" maxlength="7">
+
+      <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong style="font-size:12.5px;">1. Karta microSD</strong>
+          <label class="toggle-chip" style="padding:4px 8px;"><span>Włącz harmonogram SD</span><input type="checkbox" id="sd_sched_enable"></label>
         </div>
-        <div>
-          <label class="field-label" for="sd_sched_start">SD Od (HH:MM)</label>
-          <input type="text" id="sd_sched_start" value="00:00" maxlength="5">
+        <input type="hidden" id="sd_sched_days" value="1111111">
+        <div style="display:flex;flex-wrap:wrap;gap:4px;" id="sd-days-btns">
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="0" style="padding:4px 8px;font-size:11.5px;">Pn</button>
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="1" style="padding:4px 8px;font-size:11.5px;">Wt</button>
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="2" style="padding:4px 8px;font-size:11.5px;">Śr</button>
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="3" style="padding:4px 8px;font-size:11.5px;">Cz</button>
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="4" style="padding:4px 8px;font-size:11.5px;">Pt</button>
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="5" style="padding:4px 8px;font-size:11.5px;">So</button>
+          <button type="button" class="btn" data-day-grp="sd" data-day-idx="6" style="padding:4px 8px;font-size:11.5px;">Nd</button>
+          <button type="button" class="btn" data-days-preset="sd:1111111" style="padding:4px 7px;font-size:11px;margin-left:auto;">Codziennie</button>
+          <button type="button" class="btn" data-days-preset="sd:1111100" style="padding:4px 7px;font-size:11px;">Pn–Pt</button>
+          <button type="button" class="btn" data-days-preset="sd:0000011" style="padding:4px 7px;font-size:11px;">Weekend</button>
         </div>
-        <div>
-          <label class="field-label" for="sd_sched_end">SD Do (HH:MM)</label>
-          <input type="text" id="sd_sched_end" value="23:59" maxlength="5">
+        <div class="fields-grid">
+          <div>
+            <label class="field-label" for="sd_sched_start">Od godziny</label>
+            <input type="time" id="sd_sched_start" value="00:00">
+          </div>
+          <div>
+            <label class="field-label" for="sd_sched_end">Do godziny</label>
+            <input type="time" id="sd_sched_end" value="23:59">
+          </div>
         </div>
-        <div>
-          <label class="field-label" for="r2_sched_days">Dni R2 (Pn-Nd, 1/0)</label>
-          <input type="text" id="r2_sched_days" value="1111111" maxlength="7">
-        </div>
-        <div>
-          <label class="field-label" for="r2_sched_start">R2 Od (HH:MM)</label>
-          <input type="text" id="r2_sched_start" value="00:00" maxlength="5">
-        </div>
-        <div>
-          <label class="field-label" for="r2_sched_end">R2 Do (HH:MM)</label>
-          <input type="text" id="r2_sched_end" value="23:59" maxlength="5">
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          <button type="button" class="btn" data-time-preset="sd:00:00:23:59" style="padding:3px 8px;font-size:11px;">Cała doba</button>
+          <button type="button" class="btn" data-time-preset="sd:07:00:20:00" style="padding:3px 8px;font-size:11px;">Dzień (07–20)</button>
+          <button type="button" class="btn" data-time-preset="sd:22:00:06:00" style="padding:3px 8px;font-size:11px;">Noc (22–06)</button>
         </div>
       </div>
+
+      <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong style="font-size:12.5px;">2. Chmura Cloudflare R2</strong>
+          <label class="toggle-chip" style="padding:4px 8px;"><span>Włącz harmonogram R2</span><input type="checkbox" id="r2_sched_enable"></label>
+        </div>
+        <input type="hidden" id="r2_sched_days" value="1111111">
+        <div style="display:flex;flex-wrap:wrap;gap:4px;" id="r2-days-btns">
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="0" style="padding:4px 8px;font-size:11.5px;">Pn</button>
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="1" style="padding:4px 8px;font-size:11.5px;">Wt</button>
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="2" style="padding:4px 8px;font-size:11.5px;">Śr</button>
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="3" style="padding:4px 8px;font-size:11.5px;">Cz</button>
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="4" style="padding:4px 8px;font-size:11.5px;">Pt</button>
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="5" style="padding:4px 8px;font-size:11.5px;">So</button>
+          <button type="button" class="btn" data-day-grp="r2" data-day-idx="6" style="padding:4px 8px;font-size:11.5px;">Nd</button>
+          <button type="button" class="btn" data-days-preset="r2:1111111" style="padding:4px 7px;font-size:11px;margin-left:auto;">Codziennie</button>
+          <button type="button" class="btn" data-days-preset="r2:1111100" style="padding:4px 7px;font-size:11px;">Pn–Pt</button>
+          <button type="button" class="btn" data-days-preset="r2:0000011" style="padding:4px 7px;font-size:11px;">Weekend</button>
+        </div>
+        <div class="fields-grid">
+          <div>
+            <label class="field-label" for="r2_sched_start">Od godziny</label>
+            <input type="time" id="r2_sched_start" value="00:00">
+          </div>
+          <div>
+            <label class="field-label" for="r2_sched_end">Do godziny</label>
+            <input type="time" id="r2_sched_end" value="23:59">
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:5px;">
+          <button type="button" class="btn" data-time-preset="r2:00:00:23:59" style="padding:3px 8px;font-size:11px;">Cała doba</button>
+          <button type="button" class="btn" data-time-preset="r2:07:00:20:00" style="padding:3px 8px;font-size:11px;">Dzień (07–20)</button>
+          <button type="button" class="btn" data-time-preset="r2:22:00:06:00" style="padding:3px 8px;font-size:11px;">Noc (22–06)</button>
+        </div>
+      </div>
+
       <div class="panel-footer" style="border-top:1px solid var(--border);padding-top:10px;">
         <span class="save-status" id="status-sched">Zapisano i zastosowano</span>
         <button type="button" class="btn btn-primary" data-save="status-sched">Zapisz harmonogram</button>
@@ -1666,6 +1712,7 @@
           });
           updateModeBtns(String(c.night_mode || '2'));
           updatePatrolUi();
+          if (typeof syncSchedAndMotionUi === 'function') syncSchedAndMotionUi();
           privacyOn = (String(c.privacy_mode || '0') === '1');
           updatePrivacyBtn();
           const fpsEl = document.getElementById('fps');
@@ -1673,6 +1720,7 @@
           if (fpsEl && brEl) {
             document.getElementById('hud-stream-label').textContent = 'CH0 • 1920×1080 • ' + fpsEl.value + ' fps • ' + brEl.value + ' kbps';
           }
+          if (typeof syncSchedAndMotionUi === 'function') syncSchedAndMotionUi();
         });
       }
 
@@ -1699,6 +1747,7 @@
           if (fpsEl && brEl) {
             document.getElementById('hud-stream-label').textContent = 'CH0 • 1920×1080 • ' + fpsEl.value + ' fps • ' + brEl.value + ' kbps';
           }
+          if (typeof syncSchedAndMotionUi === 'function') syncSchedAndMotionUi();
           return j;
         });
       }
@@ -1777,8 +1826,83 @@
       const schedBtn = document.getElementById('btn-sched-mgr');
       const schedModal = document.getElementById('sched-modal');
       const schedClose = document.getElementById('btn-sched-close');
+      const btnOnlyMotion = document.getElementById('btn-only-motion');
+      const schedLockNote = document.getElementById('sched-lock-note');
+      function isOnlyMotionOn() {
+        return document.getElementById('sd_rec_mode').value === '2' &&
+               document.getElementById('r2_mode').value === '2' &&
+               document.getElementById('motion_enable').checked &&
+               !document.getElementById('sd_sched_enable').checked &&
+               !document.getElementById('r2_sched_enable').checked;
+      }
+      function syncDayPills(grp) {
+        const inp = document.getElementById(grp + '_sched_days');
+        const val = (inp && inp.value && inp.value.length >= 7) ? inp.value : '1111111';
+        document.querySelectorAll('[data-day-grp="' + grp + '"]').forEach(function (b) {
+          const i = parseInt(b.getAttribute('data-day-idx'), 10);
+          b.classList.toggle('active-success', val[i] !== '0');
+        });
+      }
+      function syncSchedAndMotionUi() {
+        syncDayPills('sd');
+        syncDayPills('r2');
+        const om = isOnlyMotionOn();
+        if (btnOnlyMotion) {
+          btnOnlyMotion.classList.toggle('active-success', om);
+          btnOnlyMotion.textContent = om
+            ? '⚡ Tryb: Tylko Ruch — AKTYWNY (harmonogramy zablokowane)'
+            : '⚡ Tryb: Tylko Ruch (blokuje harmonogramy)';
+        }
+        if (schedBtn) {
+          schedBtn.style.opacity = om ? '0.6' : '1';
+          schedBtn.title = om ? 'Zablokowane przez tryb Tylko Ruch' : '';
+        }
+        if (schedLockNote) schedLockNote.hidden = !om;
+      }
+      document.querySelectorAll('[data-day-grp]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const grp = this.getAttribute('data-day-grp');
+          const idx = parseInt(this.getAttribute('data-day-idx'), 10);
+          const inp = document.getElementById(grp + '_sched_days');
+          const cur = ((inp.value || '1111111') + '1111111').slice(0, 7).split('');
+          cur[idx] = (cur[idx] === '0') ? '1' : '0';
+          inp.value = cur.join('');
+          syncDayPills(grp);
+        });
+      });
+      document.querySelectorAll('[data-days-preset]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const parts = this.getAttribute('data-days-preset').split(':');
+          document.getElementById(parts[0] + '_sched_days').value = parts[1];
+          syncDayPills(parts[0]);
+        });
+      });
+      document.querySelectorAll('[data-time-preset]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          const p = this.getAttribute('data-time-preset').split(':');
+          document.getElementById(p[0] + '_sched_start').value = p[1] + ':' + p[2];
+          document.getElementById(p[0] + '_sched_end').value = p[3] + ':' + p[4];
+        });
+      });
+      if (btnOnlyMotion) {
+        btnOnlyMotion.addEventListener('click', function () {
+          const turnOn = !isOnlyMotionOn();
+          if (turnOn) {
+            document.getElementById('motion_enable').checked = true;
+            document.getElementById('sd_rec_mode').value = '2';
+            document.getElementById('r2_mode').value = '2';
+            document.getElementById('sd_sched_enable').checked = false;
+            document.getElementById('r2_sched_enable').checked = false;
+          } else {
+            document.getElementById('sd_rec_mode').value = '1';
+            document.getElementById('r2_mode').value = '1';
+          }
+          syncSchedAndMotionUi();
+          saveCfg('status-r2');
+        });
+      }
       if (schedBtn && schedModal && schedClose) {
-        schedBtn.addEventListener('click', function () { schedModal.hidden = false; });
+        schedBtn.addEventListener('click', function () { syncSchedAndMotionUi(); schedModal.hidden = false; });
         schedClose.addEventListener('click', function () { schedModal.hidden = true; });
         schedModal.addEventListener('click', function (e) { if (e.target === schedModal) schedModal.hidden = true; });
       }
