@@ -706,9 +706,11 @@ const HTML_UI = `<!doctype html>
     .modal-inner video, .modal-inner img { width: 100%; max-height: 75vh; border-radius: 8px; background: #000; object-fit: contain; }
     .live-box { display: grid; gap: 12px; }
     .live-stage { width: 100%; aspect-ratio: 16/9; max-height: 70vh; background: #05080d; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; position: relative; }
-    .live-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
-    .live-hud { position: absolute; top: 10px; left: 10px; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
-    .live-priv { display: none; text-align: center; color: var(--muted); font-size: 14px; padding: 20px; }
+    .live-stage.is-fs { position: fixed; inset: 0; width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border-radius: 0; border: none; background: #000; z-index: 90; }
+    .live-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+    .live-hud { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+    .live-fs-btn { position: absolute; top: 10px; right: 10px; z-index: 2; background: rgba(11,15,23,0.78); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-weight: 600; }
+    .live-priv { display: none; position: relative; z-index: 2; text-align: center; color: var(--muted); font-size: 14px; padding: 20px; }
     .ptz-bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
     .ptz-pad { display: grid; grid-template-columns: repeat(3, minmax(76px, 96px)); gap: 8px; justify-content: center; }
     .ptz-pad .btn { min-height: 44px; font-weight: 600; }
@@ -778,8 +780,9 @@ const HTML_UI = `<!doctype html>
 
   <div class="wrap" id="live-view" style="display:none;">
     <div class="live-box">
-      <div class="live-stage">
+      <div class="live-stage" id="live-stage">
         <div class="live-hud" id="live-hud">Tunel: łączenie...</div>
+        <button type="button" class="live-fs-btn" id="btn-live-fs">⛶ Pełny ekran</button>
         <div class="live-priv" id="live-priv">Tryb prywatny aktywny — kamera zaparkowana, podgląd wyłączony.</div>
         <img id="live-img" alt="Podgląd na żywo">
       </div>
@@ -983,6 +986,37 @@ const HTML_UI = `<!doctype html>
     document.getElementById('ptz-center').onclick = () => sendCamCmd({ cmd: 'center' });
     document.getElementById('btn-siren-toggle').onclick = () => sendCamCmd({ cmd: 'siren', on: sirenOn ? 0 : 1 });
     document.getElementById('btn-priv-toggle').onclick = () => sendCamCmd({ cmd: 'privacy', on: privOn ? 0 : 1 });
+
+    const liveStage = document.getElementById('live-stage');
+    const btnLiveFs = document.getElementById('btn-live-fs');
+    function updateFsBtn(active) {
+      btnLiveFs.textContent = active ? '✕ Wyjdź' : '⛶ Pełny ekran';
+    }
+    btnLiveFs.onclick = () => {
+      if (document.fullscreenElement === liveStage) {
+        document.exitFullscreen();
+      } else if (liveStage.classList.contains('is-fs')) {
+        liveStage.classList.remove('is-fs');
+        updateFsBtn(false);
+      } else if (liveStage.requestFullscreen) {
+        liveStage.requestFullscreen().catch(() => {
+          liveStage.classList.add('is-fs');
+          updateFsBtn(true);
+        });
+      } else {
+        liveStage.classList.add('is-fs');
+        updateFsBtn(true);
+      }
+    };
+    document.addEventListener('fullscreenchange', () => {
+      updateFsBtn(document.fullscreenElement === liveStage || liveStage.classList.contains('is-fs'));
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && liveStage.classList.contains('is-fs')) {
+        liveStage.classList.remove('is-fs');
+        updateFsBtn(false);
+      }
+    });
 
     function fmtSize(b) {
       if (b < 1024) return b + ' B';
