@@ -109,6 +109,32 @@ static void handle_snap(int fd) {
     free(buf);
 }
 
+static void handle_live_jpg(int fd) {
+    if (access("/tmp/openfw_privacy", F_OK) == 0) {
+        send_resp(fd, "403 Forbidden", "text/plain", "privacy", 7);
+        return;
+    }
+    static time_t last_touch = 0;
+    time_t now = time(NULL);
+    if (now != last_touch) {
+        last_touch = now;
+        FILE *rf = fopen("/tmp/openfw_mjpeg_req", "w");
+        if (rf) { fprintf(rf, "%ld\n", (long)now); fclose(rf); }
+    }
+    FILE *jf = fopen("/dev/shm/live.jpg", "rb");
+    if (!jf) { handle_snap(fd); return; }
+    fseek(jf, 0, SEEK_END);
+    long sz = ftell(jf);
+    fseek(jf, 0, SEEK_SET);
+    if (sz <= 0 || sz > 2 * 1024 * 1024) { fclose(jf); handle_snap(fd); return; }
+    void *buf = malloc((size_t)sz);
+    if (!buf) { fclose(jf); return; }
+    size_t nr = fread(buf, 1, (size_t)sz, jf);
+    fclose(jf);
+    send_resp(fd, "200 OK", "image/jpeg", buf, nr);
+    free(buf);
+}
+
 static int send_all(int fd, const void *buf, size_t len) {
     size_t off = 0;
     while (off < len) {
@@ -1132,6 +1158,8 @@ static void handle_client(int cfd) {
         send_resp(cfd, "200 OK", "text/html; charset=utf-8", INDEX_HTML, sizeof(INDEX_HTML) - 1);
     } else if (strcmp(path, "/snap.jpg") == 0) {
         handle_snap(cfd);
+    } else if (strcmp(path, "/live.jpg") == 0) {
+        handle_live_jpg(cfd);
     } else if (strcmp(path, "/stream.mjpg") == 0) {
         handle_stream_mjpg(cfd);
     } else if (strcmp(path, "/api/flash_mtd7") == 0 && strcmp(method, "POST") == 0) {

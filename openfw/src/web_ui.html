@@ -182,9 +182,8 @@
     }
 
     .video-canvas {
-      width: 100%;
-      height: 100%;
-      position: relative;
+      position: absolute;
+      inset: 0;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -706,9 +705,6 @@
         grid-template-columns: 1fr;
         padding: 8px 10px 16px;
         gap: 10px;
-      }
-      .stage-col {
-        display: contents;
       }
       .zoom-bar {
         border-left: none;
@@ -1379,8 +1375,36 @@
       let streamAbort = null;
       let lastBlobUrl = null;
       let streamBusy = false;
+      let snapTimer = null;
+      let streamWd = null;
+      let useSnapFallback = false;
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
       function stopStream() {
         if (streamAbort) { streamAbort.abort(); streamAbort = null; }
+        if (snapTimer) { clearTimeout(snapTimer); snapTimer = null; }
+        if (streamWd) { clearTimeout(streamWd); streamWd = null; }
+        streamBusy = false;
+      }
+      function startSnapLoop() {
+        if (!previewOn || privacyOn) return;
+        if (document.hidden) {
+          snapTimer = setTimeout(startSnapLoop, 500);
+          return;
+        }
+        const tmp = new Image();
+        tmp.onload = function () {
+          if (!previewOn || privacyOn) return;
+          camImg.hidden = false;
+          camImg.src = tmp.src;
+          hudTimestamp.textContent = fmtLocalNow();
+          snapTimer = setTimeout(startSnapLoop, 120);
+        };
+        tmp.onerror = function () {
+          if (!previewOn || privacyOn) return;
+          snapTimer = setTimeout(startSnapLoop, 500);
+        };
+        tmp.src = '/live.jpg?t=' + Date.now();
       }
       function showJpegBytes(u8) {
         if (streamBusy) return;
@@ -1413,12 +1437,19 @@
         if (!previewOn || privacyOn) return;
         camImg.hidden = false;
         hudTimestamp.textContent = fmtLocalNow();
-        if (!window.ReadableStream || !window.fetch) {
-          camImg.src = '/stream.mjpg?t=' + Date.now();
+        if (isIOS || useSnapFallback || !window.ReadableStream || !window.fetch) {
+          startSnapLoop();
           return;
         }
         const ac = new AbortController();
         streamAbort = ac;
+        let gotFrame = false;
+        streamWd = setTimeout(function () {
+          if (!gotFrame && streamAbort === ac && previewOn && !privacyOn) {
+            useSnapFallback = true;
+            startStream();
+          }
+        }, 3000);
         fetch('/stream.mjpg?t=' + Date.now(), { signal: ac.signal, cache: 'no-store' }).then(function (r) {
           if (!r.ok || !r.body) throw new Error('http');
           const reader = r.body.getReader();
@@ -1448,6 +1479,7 @@
                 buf = buf.slice(need);
                 if (frame.length > 4 && frame[0] === 0xff && frame[1] === 0xd8 &&
                     frame[frame.length - 2] === 0xff && frame[frame.length - 1] === 0xd9) {
+                  if (!gotFrame) { gotFrame = true; if (streamWd) { clearTimeout(streamWd); streamWd = null; } }
                   showJpegBytes(frame);
                 }
               }
@@ -1456,7 +1488,11 @@
           }
           return pump();
         }).catch(function () {}).finally(function () {
-          if (streamAbort === ac && previewOn) setTimeout(startStream, 800);
+          if (streamWd) { clearTimeout(streamWd); streamWd = null; }
+          if (streamAbort === ac && previewOn && !privacyOn) {
+            if (!gotFrame) useSnapFallback = true;
+            setTimeout(startStream, 800);
+          }
         });
       }
       function snap() {
