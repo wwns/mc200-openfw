@@ -706,10 +706,12 @@ const HTML_UI = `<!doctype html>
     .modal-inner video, .modal-inner img { width: 100%; max-height: 75vh; border-radius: 8px; background: #000; object-fit: contain; }
     .live-box { display: grid; gap: 12px; }
     .live-stage { width: 100%; aspect-ratio: 16/9; max-height: 70vh; background: #05080d; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; position: relative; }
-    .live-stage.is-fs { position: fixed; inset: 0; width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border-radius: 0; border: none; background: #000; z-index: 90; }
+    .live-stage.is-fs { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-height: none; aspect-ratio: auto; border-radius: 0; border: none; background: #000; z-index: 90; }
+    .live-stage.fill img { object-fit: cover; }
     .live-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
     .live-hud { position: absolute; top: 10px; left: 10px; z-index: 2; background: rgba(11,15,23,0.78); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
-    .live-fs-btn { position: absolute; top: 10px; right: 10px; z-index: 2; background: rgba(11,15,23,0.78); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-weight: 600; }
+    .live-fs-tools { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); z-index: 2; display: flex; gap: 6px; }
+    .live-fs-btn { background: rgba(11,15,23,0.78); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-weight: 600; }
     .live-priv { display: none; position: relative; z-index: 2; text-align: center; color: var(--muted); font-size: 14px; padding: 20px; }
     .ptz-bar { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: center; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
     .ptz-pad { display: grid; grid-template-columns: repeat(3, minmax(76px, 96px)); gap: 8px; justify-content: center; }
@@ -782,7 +784,10 @@ const HTML_UI = `<!doctype html>
     <div class="live-box">
       <div class="live-stage" id="live-stage">
         <div class="live-hud" id="live-hud">Tunel: łączenie...</div>
-        <button type="button" class="live-fs-btn" id="btn-live-fs">⛶ Pełny ekran</button>
+        <div class="live-fs-tools">
+          <button type="button" class="live-fs-btn" id="btn-live-fill" style="display:none;">⤢ Wypełnij</button>
+          <button type="button" class="live-fs-btn" id="btn-live-fs">⛶ Pełny ekran</button>
+        </div>
         <div class="live-priv" id="live-priv">Tryb prywatny aktywny — kamera zaparkowana, podgląd wyłączony.</div>
         <img id="live-img" alt="Podgląd na żywo">
       </div>
@@ -989,9 +994,16 @@ const HTML_UI = `<!doctype html>
 
     const liveStage = document.getElementById('live-stage');
     const btnLiveFs = document.getElementById('btn-live-fs');
+    const btnLiveFill = document.getElementById('btn-live-fill');
     function updateFsBtn(active) {
       btnLiveFs.textContent = active ? '✕ Wyjdź' : '⛶ Pełny ekran';
+      btnLiveFill.style.display = active ? 'inline-block' : 'none';
+      if (!active) { liveStage.classList.remove('fill'); btnLiveFill.textContent = '⤢ Wypełnij'; }
     }
+    btnLiveFill.onclick = () => {
+      const f = liveStage.classList.toggle('fill');
+      btnLiveFill.textContent = f ? '⤡ Dopasuj' : '⤢ Wypełnij';
+    };
     btnLiveFs.onclick = () => {
       if (document.fullscreenElement === liveStage) {
         document.exitFullscreen();
